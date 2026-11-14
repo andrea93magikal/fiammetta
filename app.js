@@ -8,10 +8,13 @@ if (!window.supabase) { document.getElementById('app').innerHTML = '<div class="
 // di incasso). Mai nel gestionale.
 // =====================================================================
 const C = window.FIAMMETTA_CONFIG;
-const S = { sb: null, email: '', me: null, view: 'oggi', data: null, loadedAt: 0, modal: null, setPwd: false,
+const S = { sb: null, email: '', me: null, view: 'oggi', area: 'estero', fam: { y: null, per: 'ytd', sel: null }, it: { filtro: 'attivi', cerca: '', ord: 'ytd', dir: -1, sel: null, tutti: false }, data: null, loadedAt: 0, modal: null, setPwd: false,
   filtroRate: 'piani', annoCE: null, mappa: null, cercaConto: '', soloMov: true, busy: false,
   partite: { tab: 'incassi', filtro: 'tutto', cerca: '', pfFiltro: 'aperte' }, clienti: null, dett: null };
 const VISTE = [['oggi', 'Oggi'], ['partite', 'Crediti e debiti'], ['scadenziario', 'Scadenziario'], ['banche', 'Banche e PFN'], ['ce', 'Conto economico'], ['andamento', 'Andamento'], ['stato', 'Stato dati'], ['impostazioni', 'Impostazioni']];
+// Vista «Clienti Italia»: solo dati e statistiche (nessuna operatività). Stato dati e Impostazioni sono comuni alle due viste.
+const VISTE_IT = [['it_pan', 'Panoramica', "Fatturato dei clienti italiani anno su anno, primi clienti, famiglie di prodotto e crediti aperti."], ['it_clienti', 'Elenco clienti', "Tutti i clienti italiani con lo storico degli acquisti, il prodotto principale e la scheda di ogni cliente."], ['it_prodotti', 'Prodotti', "Classifica delle famiglie di prodotto per ricavi dei clienti italiani, con chi le compra."], ['stato', 'Stato dati'], ['impostazioni', 'Impostazioni']];
+const viste = () => S.area === 'italia' ? VISTE_IT : VISTE;
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // de-DE: stesso formato italiano (punto per le migliaia, virgola per i decimali) ma raggruppa anche i numeri a 4 cifre
@@ -554,6 +557,35 @@ const GL = [
   ['acquisti e fatturato', "Fatturato e acquisti da fornitori negli stessi mesi di ogni anno; la percentuale sopra le barre è il rapporto acquisti/fatturato."],
   ['inizio anno contro oggi', "Debito finanziario, PFN, Erario e INPS e crediti al 1 gennaio (saldo di apertura NTS) contro l'ultimo mese registrato e la stima di oggi."],
   ['anno per anno', "Gli indici principali per anno intero (2024, 2025) e per il periodo dell'anno in corso, con i confronti a parità di mesi."],
+  // Famiglie di prodotto e vista Clienti Italia
+  [/^classifica per famiglia prodotto/, "Ricavi (fatture meno note di credito, IVA esclusa) divisi per famiglia di prodotto, dalle righe delle fatture. La famiglia si ricava dal codice dell'articolo e, per le righe libere, dalla descrizione, perché NTS non porta il gruppo merceologico. Prodotti e ricambi + altre voci di fattura = fatturato: la somma torna sempre con le fatture."],
+  [/^ricavi per tipologia di prodotto/, "Le famiglie raggruppate per tipo di apparecchio (caldaie a pellet, termocamini, stufe ad aria…), stesso periodo della classifica."],
+  ['famiglia', "Famiglia di prodotto (il modello: Hevo, Garda, Athos…). Sotto il nome c'è la tipologia. Le «altre voci di fattura» (trasporti, installazioni, sconti…) non sono famiglie di prodotto."],
+  [/^ricavi 20\d\d$/, "Ricavi della famiglia nel periodo scelto: importo delle righe di fattura (IVA esclusa), meno le righe delle note di credito."],
+  ['% del fatturato', "Quota dei ricavi della famiglia sul fatturato del periodo (tutti i clienti o solo Italia, secondo la pagina)."],
+  ['di cui estero', "Parte dei ricavi della famiglia fatta a clienti con paese diverso dall'Italia."],
+  ['di cui italia', "Parte dei ricavi della famiglia fatta a clienti italiani."],
+  ['pezzi', "Quantità vendute delle macchine (righe di fattura meno quelle delle note di credito). Ricambi, accessori e altre voci non sono contati."],
+  [/^20\d\d stesso periodo$/, "Ricavi della famiglia negli stessi mesi dell'anno indicato, per il confronto a parità di periodo."],
+  ['var.', "Variazione dei ricavi rispetto allo stesso periodo dell'anno prima. Verde = aumento, rosso = calo; «nuova» = nessuna vendita l'anno prima."],
+  ['tipologia', "Tipo di apparecchio: raggruppa più famiglie (per esempio «Termocamini a pellet» = MK, Athos, Oxo)."],
+  [/^fatturato italia (gen|anno intero)/, "Fatture di vendita (tipo A e D, serie 00) meno le note di credito, IVA esclusa, dei soli clienti con paese Italia, negli stessi mesi dei tre anni. 2024 e 2025 dal vecchio gestionale, 2026 da NTS."],
+  ['quota italia sul fatturato', "Parte del fatturato totale fatta a clienti italiani (paese in anagrafica NTS; se manca, partita IVA). Non c'è un verso «migliore»: descrive la composizione."],
+  ['clienti italiani attivi', "Clienti italiani con un fatturato netto positivo nel periodo (almeno una fattura, al netto delle note di credito)."],
+  ['peso dei primi 5 clienti', "Quota del fatturato Italia fatta dai cinque clienti italiani che hanno comprato di più nel periodo. Più è bassa, meno si dipende da pochi clienti."],
+  ['nuovi clienti', "Clienti italiani con acquisti quest'anno e nessun acquisto nei due anni prima (i dati partono dal 2024)."],
+  ['non ancora tornati', "Clienti italiani che hanno comprato l'anno scorso ma non ancora quest'anno (nei mesi del periodo). Alcuni compreranno più avanti: è una lista da guardare, non una perdita."],
+  ['crediti verso clienti italiani', "Fatture e RiBa aperte verso clienti italiani (IVA compresa), le stesse partite di «Crediti e debiti». Solo consultazione: l'operatività per l'Italia non c'è ancora."],
+  ['primi clienti italiani', "I dieci clienti italiani che hanno fatturato di più nel periodo, con il confronto sullo stesso periodo dell'anno prima."],
+  ['famiglie di prodotto più vendute in italia', "Le sei famiglie di prodotto con più ricavi presso i clienti italiani nel periodo. La classifica completa è nella pagina Prodotti."],
+  ['fatturato italia per trimestre', "Fatturato dei clienti italiani per trimestre, tre anni a confronto. Il trimestre in corso, se incompleto, è tratteggiato."],
+  [/^differenza su 20\d\d/, "Fatturato del periodo meno lo stesso periodo dell'anno prima (a parità di mesi), in euro."],
+  ['ultimo acquisto', "Data dell'ultima fattura di vendita al cliente (note di credito escluse)."],
+  ['prodotto principale', "La famiglia di prodotto con più ricavi per quel cliente nel periodo (solo macchine, ricambi e accessori)."],
+  ['da incassare', "Fatture e RiBa aperte del cliente (IVA compresa), le stesse di «Crediti e debiti». Solo consultazione."],
+  ['di cui scaduto', "Parte da incassare con scadenza prevista già passata."],
+  ['che cosa compra (anni interi)', "Ricavi del cliente per famiglia di prodotto, anni interi (l'anno in corso è parziale)."],
+  ['fatturato italia da inizio anno, anni a confronto', "Fatturato progressivo dei clienti italiani mese dopo mese, una linea per anno: se la linea dell'anno in corso sta sopra quella dell'anno prima, si fattura di più a parità di mesi."],
   // Pulsanti e funzioni
   ['oggi', "Situazione di oggi: liquidità, scoperti e anticipi, PFN, scaduto, prossimi 30 giorni e rate AdER."],
   ['crediti e debiti', "Fatture da incassare (clienti, proforme), da pagare (fornitori), movimenti già in banca e incassi/pagamenti segnati a mano."],
@@ -619,9 +651,9 @@ function tooltips() {
 })();
 
 function shell(inner) {
-  return `<div class="shell"><aside class="side">
+  return `<div class="shell${S.area === 'italia' ? ' it' : ''}"><aside class="side">
     <div class="brand"><svg class="flame" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2c2 6 9 9 9 17a9 9 0 0 1-18 0c0-4 2-6 3-8 0 3 1 5 3 5 0-5 1-10 3-14z" fill="#d9480f"/><path d="M16 14c1 3 4 4 4 8a4 4 0 0 1-8 0c0-3 2-4 4-8z" fill="#f59f00"/></svg><div><b>Fiammetta</b><small>Magikal · amministrazione</small></div></div>
-    <nav class="nav">${VISTE.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" onclick="UI.go('${k}')">${l}</button>`).join('')}</nav>
+    ${areaSwitch()}<nav class="nav">${viste().map(([k, l, t]) => `<button class="${S.view === k ? 'on' : ''}" onclick="UI.go('${k}')"${t ? ` title="${esc(t)}"` : ''}>${l}</button>`).join('')}</nav>
     <div class="foot"><div class="info">${esc(S.me ? S.me.nome : S.email)}<br>Gestionale: ${S.data.stato.ultimo_invio ? fmtDT(S.data.stato.ultimo_invio) : 'mai'}<br>Pagina letta alle ${new Date(S.loadedAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}<br>Registrazioni fino al ${fmtD(S.data.stato.ultima_registrazione)}</div><div class="act"><button onclick="UI.reload()">Aggiorna</button><button class="pw" onclick="UI.modal('password')">Password</button><button onclick="UI.logout()">Esci</button></div></div>
   </aside><main class="main">${inner}</main></div>${S.modal ? renderModal() : ''}`;
 }
@@ -635,7 +667,7 @@ function etichette() {
 }
 function render() {
   if (!S.data) return;
-  const page = { oggi: pageOggi, partite: pagePartite, scadenziario: pageScadenziario, ce: pageCE, andamento: pageAndamento, banche: pageBanche, stato: pageStato, impostazioni: pageImpostazioni }[S.view] || pageOggi;
+  const page = { oggi: pageOggi, partite: pagePartite, scadenziario: pageScadenziario, ce: pageCE, andamento: pageAndamento, it_pan: () => protetto(pageItaliaPan, 'Clienti Italia · panoramica'), it_clienti: () => protetto(pageItaliaClienti, 'Clienti Italia · elenco clienti'), it_prodotti: () => protetto(pageItaliaProdotti, 'Clienti Italia · prodotti'), banche: pageBanche, stato: pageStato, impostazioni: pageImpostazioni }[S.view] || pageOggi;
   const sc = window.scrollY; $('#app').innerHTML = shell(page()); etichette(); tooltips(); document.querySelectorAll('.scroll.gr').forEach(e => { e.scrollLeft = e.scrollWidth; }); window.scrollTo(0, S._keepScroll ? sc : 0); S._keepScroll = false;
   if (S._anchor) { const a = document.getElementById(S._anchor); S._anchor = null; if (a) a.scrollIntoView({ block: 'start' }); }
   const first = document.querySelector('.modal input:not([type=hidden]):not([type=checkbox]),.modal select');
@@ -1148,7 +1180,7 @@ async function caricaAnno(chiave) {
   const { A } = annoRif(), da = (new Date().getFullYear() - 3) + '-01-01';
   const [docs, cli, iva, ap] = await Promise.all([
     allCols('erp_documenti', 'chiave,tipork,serie,datdoc,conto,tipo_cf,imponibile', q => q.in('tipork', ['A', 'D', 'N', 'L']).gte('datdoc', da).order('chiave')),
-    allCols('erp_conti', 'conto,descrizione,paese,piva', q => q.eq('tipo', 'C').order('conto')),
+    allCols('erp_conti', 'conto,descrizione,paese,piva,citta', q => q.eq('tipo', 'C').order('conto')),
     allCols('erp_moviva', 'chiave,datreg,imponib', q => q.eq('tregiva', 'A').order('chiave')),
     allCols('erp_prinot', 'conto,dare,avere', q => q.eq('datreg', A + '-01-01').in('causale', [4999, 4063]).order('numreg').order('riga'))
   ]);
@@ -1162,7 +1194,7 @@ function assicuraAnno(testa) {
     if (!S._annoCarica) {
       S._annoCarica = true;
       caricaAnno(k).then(() => { S._annoErr = null; }).catch(e => { console.warn('anno su anno', e); S._annoErr = { k, msg: e.message || String(e) }; })
-        .finally(() => { S._annoCarica = false; if (S.view === 'andamento') { S._keepScroll = true; render(); } });
+        .finally(() => { S._annoCarica = false; if (vistaConDati()) { S._keepScroll = true; render(); } });
     }
     return testa + '<div class="card">Leggo le fatture degli ultimi anni…</div>';
   }
@@ -1172,7 +1204,7 @@ function calcAnno() {
   const R = S._annoDati; if (!R) return null;
   const { A, nM } = annoRif(), anni = [A - 2, A - 1, A], cli = new Map(R.cli.map(c => [Number(c.conto), c]));
   // estero = paese diverso da Italia (sigle I / IT o vuoto); se manca il paese, si guarda il prefisso della partita IVA
-  const estero = c => { const x = cli.get(Number(c)); if (!x) return false; const p = String(x.paese || '').trim().toUpperCase(); if (p) return p !== 'I' && p !== 'IT'; const v = String(x.piva || '').trim().toUpperCase(); return /^[A-Z]{2}/.test(v) && !v.startsWith('IT'); };
+  const estero = c => areaCli(cli.get(Number(c))) === 'estero'; // estero = paese diverso da Italia (vuoto: prefisso della partita IVA)
   const Z = () => Array(12).fill(0), fat = {}, lor = {}, nf = {}, aDoc = {}, aIva = {}, cl = {};
   anni.forEach(y => { fat[y] = Z(); lor[y] = Z(); nf[y] = Z(); aDoc[y] = Z(); aIva[y] = Z(); cl[y] = {}; });
   R.docs.forEach(d => {
@@ -1307,9 +1339,402 @@ function pageAnnoSuAnno() {
   <div class="rowg">${card('Fatturato per trimestre', cTrim, letTrim)}${card('Da dove arriva il fatturato', cMix, letMix)}</div>
   <div class="rowg">${card('Acquisti e fatturato', cAcq, letAcq)}${card('Inizio anno contro oggi', tabB, letB)}</div>
   ${card('Anno per anno', tabA, letA)}
+  ${protetto(() => pannelloFamiglie('tutti'), 'Classifica per famiglia prodotto')}
   </div>${tab}`;
 }
 function pageAndamento() { return (S.andTab === 'anno' ? pageAnnoSuAnno : pageAndamentoMese)(); }
+// ---------- Famiglie prodotto ----------
+// NTS non porta in Fiammetta il gruppo merceologico degli articoli: la famiglia si ricava dal codice articolo (prefisso del modello) e, per le righe libere (codice «M»), dalla descrizione.
+// Le regole sono in ordine: vale la prima che combacia. Tutto ciò che non è né macchina né ricambio né accessorio sta in «Altre voci di fattura», così la somma torna sempre con il fatturato.
+const TIPO_MACCHINA = 'Macchine', TIPO_ALTRO = 'Altre voci di fattura';
+const FAM_LISTA = [ // [famiglia, tipologia]
+  ['Hevo', 'Caldaie a pellet'], ['Opera', 'Caldaie a pellet'], ['Sphera', 'Caldaie a legna'], ['Saturno', 'Termocamini a legna'],
+  ['Ylenia', 'Termocucine a legna'], ['Tepla', 'Termocucine a legna'], ['Garda', 'Termostufe a pellet'], ['Arya', 'Stufe ad aria a pellet'], ['Alaska', 'Stufe ad aria a pellet'], ['Rocco', 'Stufe ad aria a pellet'],
+  ['MK', 'Termocamini a pellet'], ['Athos', 'Termocamini a pellet'], ['Oxo', 'Termocamini a pellet'], ['Blow / Sienna', 'Camini ad aria a pellet'], ['Trilogy / Triple', 'Camini ad aria a pellet'],
+  ['Altre macchine', 'Altre macchine'], ['Ricambi e componenti', 'Ricambi e accessori'], ['Accessori e kit', 'Ricambi e accessori'],
+  ['Pellet (rivendita)', TIPO_ALTRO], ['Installazione e assistenza', TIPO_ALTRO], ['Lavorazioni per conto terzi', TIPO_ALTRO], ['Trasporti e spese in fattura', TIPO_ALTRO], ['Acconti e storni di acconto', TIPO_ALTRO], ['Sconti, accrediti e conguagli', TIPO_ALTRO], ['Non classificati', TIPO_ALTRO]
+];
+const FAM_TIPO = Object.fromEntries(FAM_LISTA);
+const FAM_PRODOTTO = new Set(FAM_LISTA.filter(([, t]) => t !== TIPO_ALTRO).map(([f]) => f));
+const FAM_CODICE = [ // [regex sul codice articolo, famiglia]
+  [/^(KIT-|HEV-SP|.+-PELLETLOAD$|GRD-(KITARIA|TELECOMANDO)|BLW-ISPEZIONE|PVS-|YLN-TINOX|NFFRAME|NFBFRAME)/, 'Accessori e kit'],
+  [/^HEV\d/, 'Hevo'], [/^OPR\d/, 'Opera'], [/^SPH\d/, 'Sphera'], [/^SAT\d/, 'Saturno'], [/^YLN-(P|R|DR)\d/, 'Ylenia'], [/^TEP-/, 'Tepla'], [/^GRD\d/, 'Garda'], [/^ARY\d/, 'Arya'], [/^ASK/, 'Alaska'],
+  [/^(MK\d\d(:\d+)?-[A-Z]|NFMK\d)/, 'MK'], [/^ATH/, 'Athos'], [/^AOXO/, 'Oxo'], [/^(BLW\d|NFBLOW)/, 'Blow / Sienna'], [/^(TRY\d|NFTRIPLE)/, 'Trilogy / Triple'], [/^NFROC/, 'Rocco'],
+  [/^(CE|CM|PE|GF|CI)\d|^MKAF|^MK[0-9L]|^NF\d|^0000/, 'Ricambi e componenti']
+];
+// righe libere (codice «M») e codici sconosciuti: si legge la descrizione. Prima le voci che non sono prodotti, poi il codice scritto all'inizio della descrizione, poi i nomi dei prodotti
+const FAM_DESCR1 = [
+  [/acconto|deposit/i, 'Acconti e storni di acconto'],
+  [/discount|réduc|reduc.*supp|supplementaire|supplémentaire|detraz|detrarre|\bextra\b|sconto|accredit|credit note|nota di credito|contribut|deducted|rimbors|abbuono|price difference|differenza prezzo|già pagat|gia pagat/i, 'Sconti, accrediti e conguagli'],
+  [/trasport|spedizion|shipping|transport/i, 'Trasporti e spese in fattura'],
+  [/install|fumaria|condotto da fumi|collaudo|montaggio|assistenza|manodopera|manutenzion|intervento|avviamento|pulizia/i, 'Installazione e assistenza']
+];
+const FAM_DESCR2 = [
+  [/steel reduction|riduzion|\bkit\b|\bset \d|serbatoio|r[eè]servoir|tramoggia|magazzino stoccaggio|\btank|cassetta|vacumatic|centrale aspirante|vernice|senotherm|sicodur|sponda idraulica/i, 'Accessori e kit'],
+  [/rulli|piastre in|aste in|alberi per|lavorat|saldat|trialmec|mtmacc|milling|fresatur|blocchetti|dis\. laser|polveri|rottam|cadis/i, 'Lavorazioni per conto terzi'],
+  [/corpo caldaia|sostitu|revision|scheda|rel[eè]\b|brush|cavo|cable|programmatore|keypro|resistenza|glass|vetro|albero inox|motoridu|screen printing/i, 'Ricambi e componenti'],
+  [/arka|tatano|tyrola|generatore di aria/i, 'Altre macchine'],
+  [/norica|pellets? kg|pellets? 15/i, 'Pellet (rivendita)'],
+  [/hevo/i, 'Hevo'], [/garda/i, 'Garda'], [/sphera|caldaia a legna/i, 'Sphera'], [/saturno/i, 'Saturno'], [/tepla/i, 'Tepla'], [/ylen|termocuc/i, 'Ylenia'], [/rocco/i, 'Rocco'], [/alaska/i, 'Alaska'],
+  [/triple|trilogy/i, 'Trilogy / Triple'], [/sienna|blow/i, 'Blow / Sienna'], [/\bmk\b/i, 'MK'], [/athos/i, 'Athos'], [/oxo/i, 'Oxo'], [/arya/i, 'Arya']
+];
+const cacheFam = new Map();
+function famDaDescr(d) {
+  let r = FAM_DESCR1.find(([re]) => re.test(d)); if (r) return r[1];
+  const tok = d.trim().split(/\s+/)[0].toUpperCase(); r = tok && FAM_CODICE.find(([re]) => re.test(tok)); if (r) return r[1];
+  r = FAM_DESCR2.find(([re]) => re.test(d)); return r ? r[1] : 'Non classificati';
+}
+function famigliaDi(codart, descr) {
+  const c = String(codart || '').trim().toUpperCase(), d = String(descr || '');
+  const k = c + '\u0001' + (c === 'M' || c === '' || c === 'D' ? d : '');
+  let f = cacheFam.get(k); if (f) return f;
+  if (c === 'D') f = 'Sconti, accrediti e conguagli';
+  else if (c && c !== 'M') { const r = FAM_CODICE.find(([re]) => re.test(c)); f = r ? r[1] : famDaDescr(d); }
+  else f = famDaDescr(d);
+  cacheFam.set(k, f); return f;
+}
+const FAM_MACCHINE = new Set(FAM_LISTA.filter(([, t]) => t !== TIPO_ALTRO && t !== 'Ricambi e accessori').map(([f]) => f)); // famiglie di cui ha senso contare i pezzi
+// Area del cliente: estero = paese diverso da Italia (sigle I / IT o vuoto); se manca il paese, si guarda il prefisso della partita IVA; cliente sconosciuto = Italia
+const areaCli = x => { if (!x) return 'italia'; const p = String(x.paese || '').trim().toUpperCase(); if (p) return p !== 'I' && p !== 'IT' ? 'estero' : 'italia'; const v = String(x.piva || '').trim().toUpperCase(); return /^[A-Z]{2}/.test(v) && !v.startsWith('IT') ? 'estero' : 'italia'; };
+const vistaConDati = () => S.view === 'andamento' || /^it_/.test(S.view);
+// Righe delle fatture. A e N (2024-2025 dal vecchio gestionale, 2026 immediate) hanno le righe sul proprio documento; le fatture differite D (solo 2026) non ne hanno:
+// le righe sono sui DdT (tipo B) collegati (tiporkfat / alffat / numfat). Si leggono quindi le righe di A, N e dei DdT 2026 e si assegnano alla fattura giusta.
+async function caricaRighe(chiave) {
+  const cols = 'chiave,chiave_doc,codart,descr,quant,valore';
+  const [bdoc, rA, rN, rB] = await Promise.all([
+    allCols('erp_documenti', 'chiave,db,anno,alffat,numfat', q => q.eq('tipork', 'B').eq('tiporkfat', 'D').order('chiave')),
+    allCols('erp_righe_documenti', cols, q => q.like('chiave_doc', '%|A|%').order('chiave')),
+    allCols('erp_righe_documenti', cols, q => q.like('chiave_doc', '%|N|%').order('chiave')),
+    allCols('erp_righe_documenti', cols, q => q.like('chiave_doc', 'MAGIKAL|B|%').order('chiave'))
+  ]);
+  const perDoc = new Map(), add = (k, r) => { let a = perDoc.get(k); if (!a) perDoc.set(k, a = []); a.push(r); };
+  rA.forEach(r => add(r.chiave_doc, r)); rN.forEach(r => add(r.chiave_doc, r));
+  const ddt = new Map(); bdoc.forEach(b => ddt.set(b.chiave, `${b.db}|D|${b.anno}|${String(b.alffat).trim()}|${b.numfat}`));
+  let colleg = 0; rB.forEach(r => { const f = ddt.get(r.chiave_doc); if (f) { add(f, r); colleg++; } });
+  S._righe = { k: chiave, perDoc, nRighe: rA.length + rN.length + rB.length, colleg };
+}
+// true se le righe sono pronte; altrimenti le fa leggere in silenzio e ridisegna la pagina quando arrivano
+function righeOk() {
+  const D = S.data, k = String(D.stato.ultimo_invio || '') + '|' + String(D.stato.ultima_registrazione || '');
+  if (S._righe && S._righe.k === k) return true;
+  if (S._righeErr && S._righeErr.k === k) return false;
+  if (!S._righeCarica) {
+    S._righeCarica = true;
+    caricaRighe(k).then(() => { S._righeErr = null; }).catch(e => { console.warn('righe fatture', e); S._righeErr = { k, msg: e.message || String(e) }; })
+      .finally(() => { S._righeCarica = false; if (vistaConDati()) { S._keepScroll = true; render(); } });
+  }
+  return false;
+}
+// Ricavi per famiglia: ogni fattura (A e D serie 00) e nota di credito (N, in negativo) si divide nelle sue righe; le spese in fattura non in riga (trasporti) e le fatture senza righe
+// completano l'importo, così la somma delle famiglie è sempre uguale al fatturato. Chiave dei dati: anno, mese (0-11), cliente, famiglia.
+function calcFam() {
+  const R = S._annoDati, P = S._righe; if (!R || !P) return null;
+  if (S._fam && S._fam.src === P && S._fam.dsrc === R) return S._fam;
+  const { A } = annoRif(), cli = new Map(R.cli.map(c => [Number(c.conto), c])), mappa = new Map(), perC = new Map(), fatt = {};
+  let senza = 0, senzaV = 0, nonCl = 0;
+  const put = (y, m, c, f, v, q) => {
+    const k = (y * 100 + m) + '|' + c + '|' + f; let x = mappa.get(k);
+    if (!x) { mappa.set(k, x = { y, m, c, a: areaCli(cli.get(c)), f, v: 0, q: 0 }); let l = perC.get(c); if (!l) perC.set(c, l = []); l.push(x); }
+    x.v += v; x.q += q;
+  };
+  R.docs.forEach(d => {
+    const y = Number(String(d.datdoc).slice(0, 4)), m = Number(String(d.datdoc).slice(5, 7)) - 1; if (y < A - 2 || y > A || !(m >= 0)) return;
+    const ven = (d.tipork === 'A' || d.tipork === 'D') && String(d.serie).trim() === '00', nc = d.tipork === 'N' && d.tipo_cf === 'C'; if (!(ven || nc)) return;
+    const s = nc ? -1 : 1, imp = Number(d.imponibile) || 0, c = Number(d.conto), rr = P.perDoc.get(d.chiave), a = areaCli(cli.get(c));
+    (fatt[y + '|' + a] = fatt[y + '|' + a] || Array(12).fill(0))[m] += s * imp;
+    if (!rr || !rr.length) { put(y, m, c, 'Non classificati', s * imp, 0); senza++; senzaV += s * imp; return; }
+    let somma = 0;
+    rr.forEach(r => {
+      const v = Number(r.valore) || 0, q = Number(r.quant) || 0; if (!v && !q) return;
+      const f = famigliaDi(r.codart, r.descr); if (f === 'Non classificati') nonCl += s * v;
+      put(y, m, c, f, s * v, FAM_MACCHINE.has(f) && v ? s * q : 0); somma += v;
+    });
+    const res = imp - somma; if (Math.abs(res) > 0.005) put(y, m, c, d.tipork === 'D' ? 'Trasporti e spese in fattura' : 'Non classificati', s * res, 0);
+  });
+  return (S._fam = { src: P, dsrc: R, rows: [...mappa.values()], perC, fatt, senza, senzaV, nonCl, cli });
+}
+// Somma per famiglia: o = { area: 'tutti'|'italia'|'estero', y, nM (mesi da gennaio inclusi, 12 = anno intero), conto }
+function famAgg(F, o) {
+  const out = new Map(); if (!F) return out;
+  F.rows.forEach(x => {
+    if (x.y !== o.y || x.m >= o.nM || (o.area && o.area !== 'tutti' && x.a !== o.area) || (o.conto != null && x.c !== o.conto)) return;
+    let a = out.get(x.f); if (!a) out.set(x.f, a = { v: 0, q: 0, vIt: 0, vEs: 0 });
+    a.v += x.v; a.q += x.q; if (x.a === 'italia') a.vIt += x.v; else a.vEs += x.v;
+  });
+  return out;
+}
+// ---------- Interruttore Estero / Italia ----------
+const areaSwitch = () => `<div class="areasw" role="group" aria-label="Quali clienti">${[
+  ['estero', 'Clienti estero', "Fiammetta com'è: operatività (incassi, scadenziario, banche) e statistiche generali di tutta l'azienda. Per ora le pagine operative comprendono anche le partite dei clienti italiani."],
+  ['italia', 'Clienti Italia', 'Solo dati e statistiche storiche dei clienti italiani (panoramica, elenco clienti, prodotti). Nessuna attività operativa: è ancora da studiare e scrivere.']
+].map(([k, l, t]) => `<button class="${S.area === k ? 'on' : ''}" onclick="UI.area('${k}')" title="${esc(t)}" aria-pressed="${S.area === k}">${l}</button>`).join('')}</div>`;
+// una parte nuova che va in errore non deve rendere inutilizzabile il resto della pagina
+const protetto = (f, titolo) => { try { return f(); } catch (e) { console.error(titolo, e); return `<div class="card"><h3>${esc(titolo)}</h3><div class="alert bad">Non riesco a mostrare questa parte: ${esc(e.message || String(e))}. Il resto di Fiammetta funziona; segnalalo ad Andrea.</div></div>`; } };
+// ---------- Classifica per famiglia prodotto (statistiche generali e vista Italia) ----------
+const hb2 = (a, b, max) => max > 0 ? `<div class="hb">${a > 0 ? `<i class="es" style="width:${Math.min(100, 100 * a / max).toFixed(1)}%"></i>` : ''}${b > 0 ? `<i class="it" style="width:${Math.min(100, 100 * b / max).toFixed(1)}%"></i>` : ''}</div>` : '';
+const hb1 = (v, max) => max > 0 && v > 0 ? `<div class="hb"><i style="width:${Math.min(100, 100 * v / max).toFixed(1)}%"></i></div>` : '<div class="hb"></div>';
+const ZF = { v: 0, q: 0, vIt: 0, vEs: 0 };
+const chipF = (a, b, ha) => { if (!ha) return ''; if (Math.abs(b) < 0.5) return Math.abs(a) > 0.5 ? '<span class="pill plain">nuova</span>' : ''; const v = variaz(a, b, true, 2); return v ? `<span class="pill ${v.cls}">${v.freccia} ${v.testo}</span>` : ''; };
+// clienti che comprano una famiglia nel periodo, in ordine di ricavi
+function clientiFamiglia(F, area, y, n, f) {
+  const m = new Map();
+  F.rows.forEach(x => { if (x.f !== f || x.y !== y || x.m >= n || (area !== 'tutti' && x.a !== area)) return; let a = m.get(x.c); if (!a) m.set(x.c, a = { c: x.c, a: x.a, v: 0, q: 0 }); a.v += x.v; a.q += x.q; });
+  return [...m.values()].filter(r => Math.abs(r.v) > 0.5 || r.q).sort((p, q) => q.v - p.v);
+}
+function pannelloFamiglie(area) {
+  const { A, nM } = annoRif(), st = S.fam, y = st.y && st.y >= A - 2 && st.y <= A ? st.y : A, per = st.per === 'anno' && nM < 12 ? 'anno' : 'ytd', n = per === 'anno' ? 12 : nM;
+  const soloIt = area === 'italia', titolo = soloIt ? 'Classifica per famiglia prodotto · clienti Italia' : 'Classifica per famiglia prodotto · tutti i clienti';
+  const labYtd = nM >= 12 ? 'anno intero' : nM === 1 ? 'gennaio' : 'gen–' + MESI3[nM - 1], lab = per === 'anno' ? 'anno intero' : labYtd;
+  if (!righeOk()) return S._righeErr
+    ? `<div class="card"><h3>${titolo}</h3><div class="alert bad">Non sono riuscita a leggere le righe delle fatture: ${esc(S._righeErr.msg)}.<br><button onclick="UI.righeRiprova()">Riprova</button></div></div>`
+    : `<div class="card"><h3>${titolo}</h3>Leggo le righe delle fatture per dividere i ricavi per famiglia di prodotto… (qualche secondo)</div>`;
+  const F = calcFam(); if (!F) return `<div class="card"><h3>${titolo}</h3>Leggo le righe delle fatture…</div>`;
+  const ha1 = y - 1 >= A - 2, ha2 = y - 2 >= A - 2;
+  const cur = famAgg(F, { area, y, nM: n }), p1 = famAgg(F, { area, y: y - 1, nM: n }), p2 = famAgg(F, { area, y: y - 2, nM: n });
+  const g = (m, f) => m.get(f) || ZF, sm = (m, fl, k) => sum(fl, f => g(m, f)[k]);
+  const lista = FAM_LISTA.map(([f]) => f), prodF = lista.filter(f => FAM_PRODOTTO.has(f)), altF = lista.filter(f => !FAM_PRODOTTO.has(f));
+  const tot = sm(cur, lista, 'v'), tot1 = sm(p1, lista, 'v'), tot2 = sm(p2, lista, 'v');
+  const vis = f => Math.abs(g(cur, f).v) > 0.5 || Math.abs(g(p1, f).v) > 0.5 || Math.abs(g(p2, f).v) > 0.5;
+  const rank = prodF.filter(vis).sort((a, b) => g(cur, b).v - g(cur, a).v), alt = altF.filter(vis).sort((a, b) => Math.abs(g(cur, b).v) - Math.abs(g(cur, a).v));
+  const max = Math.max(1, ...rank.map(f => g(cur, f).v)), pq = v => tot > 0 ? n1(100 * v / tot) + '%' : '–', nc = soloIt ? 2 : 4;
+  const riga = (f, i, altro) => {
+    const a = g(cur, f), b = g(p1, f), c = g(p2, f);
+    return `<tr class="clic${st.sel === f ? ' sel' : ''}" onclick="UI.famSel('${f}')"><td class="nowrap">${i ? `<span class="rk">${i}</span>` : ''}${esc(f)}${altro ? '' : `<span class="d2">${esc(FAM_TIPO[f])}</span>`}</td>
+      <td class="num">${eur(a.v)}${altro ? '' : soloIt ? hb1(a.v, max) : hb2(a.vEs, a.vIt, max)}</td><td class="num">${pq(a.v)}</td>${soloIt ? '' : `<td class="num">${eur(a.vEs)}</td><td class="num">${eur(a.vIt)}</td>`}
+      <td class="num">${a.q ? n0.format(Math.round(a.q)) : ''}</td><td class="num">${ha1 ? eur(b.v) : '–'}</td><td>${altro ? '' : chipF(a.v, b.v, ha1)}</td><td class="num">${ha2 ? eur(c.v) : '–'}</td></tr>`;
+  };
+  const sub = (t, fl, cls, senzaChip) => { const a = { v: sm(cur, fl, 'v'), vEs: sm(cur, fl, 'vEs'), vIt: sm(cur, fl, 'vIt'), q: sum(fl.filter(f => FAM_MACCHINE.has(f)), f => g(cur, f).q) }, b = sm(p1, fl, 'v'), c = sm(p2, fl, 'v');
+    return `<tr class="tot ${cls || ''}"><td>${t}</td><td class="num">${eur(a.v)}</td><td class="num">${pq(a.v)}</td>${soloIt ? '' : `<td class="num">${eur(a.vEs)}</td><td class="num">${eur(a.vIt)}</td>`}<td class="num">${a.q ? n0.format(Math.round(a.q)) : ''}</td><td class="num">${ha1 ? eur(b) : '–'}</td><td>${senzaChip ? '' : chipF(a.v, b, ha1)}</td><td class="num">${ha2 ? eur(c) : '–'}</td></tr>`; };
+  // controllo: la somma delle famiglie deve essere uguale al fatturato delle fatture (calcolato per altra strada)
+  let fatRif; if (soloIt) fatRif = sum((F.fatt[y + '|italia'] || []).slice(0, n)); else { const C = calcAnno(); fatRif = C && C.fat[y] ? sum(C.fat[y].slice(0, n)) : sum((F.fatt[y + '|italia'] || []).concat(F.fatt[y + '|estero'] || []).slice(0, n)); }
+  const quadra = Math.abs(tot - fatRif) < 1;
+  const tabF = `<div class="scroll"><table class="ce fam"><tr><th>Famiglia</th><th class="num">Ricavi ${y}</th><th class="num">% del fatturato</th>${soloIt ? '' : '<th class="num">di cui estero</th><th class="num">di cui Italia</th>'}<th class="num">Pezzi</th><th class="num">${y - 1} stesso periodo</th><th>Var.</th><th class="num">${y - 2} stesso periodo</th></tr>
+    ${rank.map((f, i) => riga(f, i + 1)).join('')}${sub('Totale prodotti e ricambi', rank.length ? prodF : [])}
+    ${alt.length ? `<tr class="grp"><td colspan="${nc + 6}">Altre voci di fattura (non sono famiglie di prodotto)</td></tr>${alt.map(f => riga(f, 0, true)).join('')}${sub('Totale altre voci', altF, '', true)}` : ''}
+    ${sub('Fatturato (fatture meno note di credito, IVA esclusa)', lista, 'gr')}
+  </table></div>`;
+  // letture
+  const top = rank.slice(0, 3), s3 = sum(top, f => g(cur, f).v);
+  const camb = rank.map(f => [f, g(cur, f).v - g(p1, f).v]).filter(([, d]) => Math.abs(d) >= 1000), cresc = camb.filter(([, d]) => d > 0).sort((a, b) => b[1] - a[1]).slice(0, 3), cala = camb.filter(([, d]) => d < 0).sort((a, b) => a[1] - b[1]).slice(0, 3);
+  const nomi = l => l.map(([f, d]) => `${f} (${d > 0 ? '+' : '−'}${eur(Math.abs(d))})`).join(', ');
+  const lett = [];
+  if (top.length) lett.push(`Al primo posto <b>${esc(top[0])}</b> con ${eur(g(cur, top[0]).v)} (${pq(g(cur, top[0]).v)} del fatturato)${top.length > 1 ? `, poi ${top.slice(1).map(esc).join(' e ')}: le prime ${top.length} famiglie fanno ${pct(s3, tot)} del fatturato` : ''}.`);
+  if (ha1 && (cresc.length || cala.length)) lett.push(`Rispetto al ${y - 1} (${lab}): ${cresc.length ? `crescono ${esc(nomi(cresc))}` : 'nessuna famiglia cresce di almeno 1.000 €'}${cala.length ? `; calano ${esc(nomi(cala))}` : ''}.`);
+  lett.push(`Prodotti e ricambi ${eur(sm(cur, prodF, 'v'))} + altre voci ${eur(sm(cur, altF, 'v'))} = fatturato ${eur(tot)}${quadra ? ': <span class="good">quadra con le fatture</span>' : `: <span class="bad">non quadra con le fatture (${eur(fatRif)}), differenza ${eur(tot - fatRif)}</span>`}.`);
+  const nota = `<b>Come sono calcolate le famiglie.</b> NTS non porta in Fiammetta il gruppo merceologico degli articoli: la famiglia si ricava dal codice dell'articolo (per esempio HEV = Hevo, GRD = Garda, ASK = Alaska) e, per le righe libere, dalla descrizione. «Blow / Sienna» e «Trilogy / Triple» sono lo stesso tipo di prodotto con nomi diversi (nome Magikal e nome di Nordic Fire), qui sommati; «Alaska» è tenuta separata da Arya finché non si conferma che è lo stesso modello. Le fatture differite 2026 non hanno righe proprie: si usano quelle dei DdT collegati. Trasporti scritti nella testata della fattura sono in «Trasporti e spese in fattura»; le note di credito riducono la famiglia a cui si riferiscono le loro righe. I pezzi sono le quantità delle righe delle macchine. ${F.senza ? `${F.senza} ${F.senza === 1 ? 'fattura senza righe' : 'fatture senza righe'} (${eur(F.senzaV)}) ${F.senza === 1 ? 'è' : 'sono'} in «Non classificati». ` : ''}«Non classificati» è la parte che le regole non riconoscono (${pct(Math.abs(g(cur, 'Non classificati').v), Math.abs(tot) || 1)} del fatturato del periodo): si può correggere aggiungendo la regola.`;
+  const selY = `<div class="tabs" style="margin:6px 0 8px">${[A, A - 1, A - 2].map(a => `<button class="${a === y ? 'on' : ''}" onclick="UI.famAnno(${a})">${a}</button>`).join('')}${nM < 12 ? `<span class="tabsep"></span><button class="${per === 'ytd' ? 'on' : ''}" onclick="UI.famPer('ytd')">${labYtd}</button><button class="${per === 'anno' ? 'on' : ''}" onclick="UI.famPer('anno')">anno intero</button>` : ''}</div>`;
+  const rk = `<div class="card"><h3>${titolo}</h3>${selY}<div class="small" style="margin:0 0 8px">Ricavi ${y}, ${lab}${soloIt ? '' : ' · le barre dividono il ricavo tra estero (arancio) e Italia (blu)'} · tocca una famiglia per vedere quali clienti la comprano</div>${tabF}<div class="small" style="margin-top:8px">${lett.join(' ')}</div><div class="small muted" style="margin-top:8px">${nota}</div></div>`;
+  // per tipologia
+  const tipi = [...new Set(FAM_LISTA.filter(([f]) => FAM_PRODOTTO.has(f)).map(([, t]) => t))].map(t => { const fl = prodF.filter(f => FAM_TIPO[f] === t); return { t, fl: fl.filter(vis), v: sm(cur, fl, 'v'), b: sm(p1, fl, 'v'), c: sm(p2, fl, 'v') }; }).filter(r => r.fl.length).sort((a, b) => b.v - a.v);
+  const mt = Math.max(1, ...tipi.map(r => r.v));
+  const tipT = `<div class="scroll"><table class="ce"><tr><th>Tipologia</th><th class="num">Ricavi ${y}</th><th class="num">% del fatturato</th><th class="num">${y - 1} stesso periodo</th><th>Var.</th><th>Famiglie</th></tr>
+    ${tipi.map(r => `<tr><td class="nowrap">${esc(r.t)}</td><td class="num">${eur(r.v)}${hb1(r.v, mt)}</td><td class="num">${pq(r.v)}</td><td class="num">${ha1 ? eur(r.b) : '–'}</td><td>${chipF(r.v, r.b, ha1)}</td><td class="small muted">${r.fl.map(esc).join(', ')}</td></tr>`).join('')}</table></div>`;
+  const tc = `<div class="card"><h3>Ricavi per tipologia di prodotto</h3><div class="small" style="margin:0 0 8px">Le famiglie raggruppate per tipo di apparecchio (stesso periodo della classifica: ${y}, ${lab}). Ricambi e accessori comprendono componenti, kit e accessori venduti a parte.</div>${tipT}</div>`;
+  // clienti della famiglia scelta
+  let dett = '';
+  if (st.sel && FAM_TIPO[st.sel]) {
+    const f = st.sel, L = clientiFamiglia(F, area, y, n, f), L1 = new Map(clientiFamiglia(F, area, y - 1, n, f).map(r => [r.c, r])), tf = sum(L, r => r.v), top12 = L.slice(0, 12), resto = L.slice(12), nomeC = c => nomeCli((F.cli.get(c) || {}).descrizione || String(c));
+    const mx = Math.max(1, ...top12.map(r => r.v));
+    dett = `<div class="card" id="famdett"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><h3 style="margin:0">Chi compra ${esc(f)} · ${y}, ${lab}</h3><button onclick="UI.famSel(null)">Chiudi</button></div>
+      <div class="small" style="margin:6px 0 8px">${esc(FAM_TIPO[f])} · ${eur(tf)} in totale${L.length ? `, ${L.length} ${L.length === 1 ? 'cliente' : 'clienti'}` : ''}. ${L.length && tf > 0 ? `Il primo cliente pesa ${pct(L[0].v, tf)} della famiglia.` : ''}</div>
+      ${L.length ? `<div class="scroll"><table class="ce"><tr><th>Cliente</th>${soloIt ? '' : '<th>Area</th>'}<th class="num">Ricavi ${y}</th><th class="num">% della famiglia</th><th class="num">Pezzi</th><th class="num">${y - 1} stesso periodo</th></tr>
+      ${top12.map(r => `<tr><td>${soloIt ? `<a href="#" class="lnk" onclick="UI.itScheda(${r.c});return false">${esc(nomeC(r.c))}</a>` : esc(nomeC(r.c))}</td>${soloIt ? '' : `<td>${r.a === 'italia' ? 'Italia' : 'Estero'}</td>`}<td class="num">${eur(r.v)}${hb1(r.v, mx)}</td><td class="num">${pct(r.v, tf)}</td><td class="num">${r.q ? n0.format(Math.round(r.q)) : ''}</td><td class="num">${ha1 ? eur((L1.get(r.c) || ZF).v) : '–'}</td></tr>`).join('')}
+      ${resto.length ? `<tr class="tot"><td>Altri ${resto.length} clienti</td>${soloIt ? '' : '<td></td>'}<td class="num">${eur(sum(resto, r => r.v))}</td><td class="num">${pct(sum(resto, r => r.v), tf)}</td><td class="num">${sum(resto, r => r.q) ? n0.format(Math.round(sum(resto, r => r.q))) : ''}</td><td></td></tr>` : ''}</table></div>` : '<div class="small muted">Nessuna vendita di questa famiglia nel periodo.</div>'}</div>`;
+  }
+  return rk + dett + tc;
+}
+// ---------- Clienti Italia: dati e statistiche (nessuna attività operativa) ----------
+// Stesse fonti e regole di «Anno su anno»: fatturato = fatture A e D (serie 00) meno note di credito N, IVA esclusa; area dal paese in anagrafica NTS (vuoto = prefisso della partita IVA, altrimenti Italia).
+const bannerIt = () => `<div class="alert it"><b>Vista Clienti Italia</b> · qui ci sono solo dati e statistiche storiche. L'operatività per l'Italia (incassi, scadenze, solleciti, anticipi) è ancora da studiare e scrivere: le pagine operative sono nella vista «Clienti estero» e per ora comprendono anche le partite dei clienti italiani.</div>`;
+function calcClienti(area) {
+  const R = S._annoDati; if (!R) return null;
+  const { A, nM } = annoRif(), anni = [A - 2, A - 1, A], cli = new Map(R.cli.map(c => [Number(c.conto), c]));
+  const Z = () => Array(12).fill(0), fat = {}, nf = {}, lor = {}; anni.forEach(y => { fat[y] = Z(); nf[y] = Z(); lor[y] = Z(); });
+  const per = new Map();
+  R.docs.forEach(d => {
+    const y = Number(String(d.datdoc).slice(0, 4)), m = Number(String(d.datdoc).slice(5, 7)) - 1; if (!fat[y] || !(m >= 0)) return;
+    const ven = (d.tipork === 'A' || d.tipork === 'D') && String(d.serie).trim() === '00', nc = d.tipork === 'N' && d.tipo_cf === 'C'; if (!(ven || nc)) return;
+    const c = Number(d.conto), x = cli.get(c); if (area !== 'tutti' && areaCli(x) !== area) return;
+    const imp = Number(d.imponibile) || 0, v = nc ? -imp : imp;
+    fat[y][m] += v; if (ven) { nf[y][m]++; lor[y][m] += imp; }
+    let p = per.get(c); if (!p) per.set(c, p = { conto: c, nome: nomeCli(x ? x.descrizione : String(c)), citta: x && x.citta ? nomeCli(x.citta) : '', m: {}, nm: {}, ultimo: null, primo: null });
+    (p.m[y] = p.m[y] || Z())[m] += v;
+    if (ven) { (p.nm[y] = p.nm[y] || Z())[m]++; const dd = String(d.datdoc).slice(0, 10); if (!p.ultimo || dd > p.ultimo) p.ultimo = dd; if (!p.primo || dd < p.primo) p.primo = dd; }
+  });
+  const clienti = [...per.values()];
+  clienti.forEach(p => {
+    p.anno = {}; p.ytd = {}; p.n = {};
+    anni.forEach(y => { const a = p.m[y] || Z(), b = p.nm[y] || Z(); p.anno[y] = sum(a); p.ytd[y] = sum(a.slice(0, nM)); p.n[y] = sum(b.slice(0, nM)); });
+    p.attivo = p.ytd[A] > 0.005; p.nuovo = p.attivo && !(p.anno[A - 1] > 0.005 || p.anno[A - 2] > 0.005); p.fermo = !p.attivo && p.anno[A - 1] > 0.005;
+  });
+  return { A, nM, anni, fat, nf, lor, clienti, cli };
+}
+// crediti aperti verso i clienti italiani (sola lettura): stesse partite della pagina «Crediti e debiti»
+function creditiIt() {
+  const R = S._annoDati, cli = new Map(R.cli.map(c => [Number(c.conto), c])), m = new Map();
+  partiteC().forEach(s => {
+    const c = Number(s.conto); if (areaCli(cli.get(c)) !== 'italia') return;
+    let a = m.get(c); if (!a) m.set(c, a = { conto: c, nome: nomeCli(s.controparte), aperto: 0, scaduto: 0, n: 0, rit: 0, righe: [] });
+    a.aperto += s.importo; a.n++; a.righe.push(s); if (s.attesa < OGGI) { a.scaduto += s.importo; a.rit = Math.max(a.rit, s.ritardo || 0); }
+  });
+  const l = [...m.values()].sort((p, q) => q.aperto - p.aperto);
+  return { l, map: m, aperto: sum(l, x => x.aperto), scaduto: sum(l, x => x.scaduto), n: sum(l, x => x.n) };
+}
+const labPer = nM => nM >= 12 ? 'anno intero' : nM === 1 ? 'gennaio' : 'gen–' + MESI3[nM - 1];
+const cardIt = (t, graf, lett, extra) => `<div class="card"><h3>${t}</h3>${graf}${lett ? `<div class="small" style="margin-top:8px">${lett}</div>` : ''}${extra || ''}</div>`;
+function pageItaliaPan() {
+  const testa = `<div class="head"><h2>Clienti Italia · panoramica</h2></div>${bannerIt()}`;
+  const att = assicuraAnno(testa); if (att) return att;
+  righeOk();
+  const K = calcClienti('italia'), Ke = calcClienti('estero'), T = calcAnno(), { A, nM, anni } = K, a1 = A - 1, a0 = A - 2, lab = labPer(nM), cr = creditiIt();
+  const Y = {};
+  anni.forEach(y => {
+    const f = sum(K.fat[y].slice(0, nM)), ven = sum(K.nf[y].slice(0, nM)), cs = K.clienti.filter(p => p.ytd[y] > 0.005).sort((p, q) => q.ytd[y] - p.ytd[y]), tt = sum(T.fat[y].slice(0, nM)), fA = sum(K.fat[y]), ttA = sum(T.fat[y]);
+    Y[y] = { ha: fA !== 0, f, fAnno: fA, ven, medio: ven ? sum(K.lor[y].slice(0, nM)) / ven : null, nCli: cs.length, quota: tt > 0 ? 100 * f / tt : null, quotaAnno: ttA > 0 ? 100 * fA / ttA : null, top5: f > 0 ? 100 * sum(cs.slice(0, 5), p => p.ytd[y]) / f : null, cs };
+  });
+  const y = Y[A], p = Y[a1], q = Y[a0], hasP = p.ha, hasQ = q.ha, n0p = v => v == null ? '–' : n1(v) + '%';
+  const punti = (ora, prima, buonoSeSu, neutro) => { const v = variaz(ora, prima, buonoSeSu, 1); return v ? `<span class="pill ${neutro ? 'plain' : v.cls}">${v.freccia} ${(v.d > 0 ? '+' : v.d < 0 ? '−' : '')}${n1(Math.abs(v.d))} punti</span> ` : ''; };
+  const fr = (a, b) => { const v = variaz(a, b, true, 0); return v ? v.testo : ''; };
+  const nu = K.clienti.filter(c => c.nuovo), fe = K.clienti.filter(c => c.fermo);
+  const vF = variaz(y.f, p.f, true, 2), vN = variaz(y.nCli, p.nCli, true, 2), vV = variaz(y.ven, p.ven, true, 2), vM = variaz(y.medio, p.medio, true, 2);
+  const kpi = `<div class="card" style="margin-bottom:14px"><div class="row4">
+    ${kpiBox('Fatturato Italia ' + lab, eur(y.f), chipV(hasP ? vF : null, `contro ${hasP ? eur(p.f) : '–'} nel ${a1}${hasQ ? ` e ${eur(q.f)} nel ${a0}` : ''} · fatture meno note di credito, IVA esclusa`))}
+    ${kpiBox('Quota Italia sul fatturato', n0p(y.quota), (hasP ? punti(y.quota, p.quota, true, true) : '') + `rispetto al ${a1} (${n0p(p.quota)})${hasQ ? `; ${a0}: ${n0p(q.quota)}` : ''} · quota del fatturato totale`)}
+    ${kpiBox('Clienti italiani attivi', String(y.nCli), chipV(hasP ? vN : null, `che hanno comprato ${lab}, contro ${hasP ? p.nCli : '–'} nel ${a1}${hasQ ? ` e ${q.nCli} nel ${a0}` : ''}`))}
+    ${kpiBox('Fatture emesse', String(y.ven), chipV(hasP ? vV : null, `importo medio ${eur(y.medio)} contro ${hasP ? eur(p.medio) : '–'} nel ${a1}${hasP && vM ? ` (${vM.testo})` : ''}`))}
+    ${kpiBox('Peso dei primi 5 clienti', n0p(y.top5), (hasP ? punti(y.top5, p.top5, false) : '') + `rispetto al ${a1} (${n0p(p.top5)}) · quota del fatturato Italia, meno è meglio`)}
+    ${kpiBox('Nuovi clienti', String(nu.length), `${eur(sum(nu, c => c.ytd[A]))} fatturati; nessun acquisto nel ${a0} e nel ${a1}`)}
+    ${kpiBox('Non ancora tornati', String(fe.length), `clienti del ${a1} (${eur(sum(fe, c => c.anno[a1]))} fatturati) senza acquisti ${lab} ${A}`)}
+    ${kpiBox('Crediti verso clienti italiani', eur(cr.aperto), `${eur(cr.scaduto)} scaduti · ${cr.l.length} clienti · solo consultazione`)}
+  </div></div>`;
+  // sintesi
+  const sint = [];
+  if (hasP) sint.push(`Fatturato Italia ${lab} ${A}: <b>${eur(y.f)}</b>, ${fr(y.f, p.f)} sul ${a1} (${eur(p.f)})${hasQ ? ` e ${fr(y.f, q.f)} sul ${a0} (${eur(q.f)})` : ''}.`);
+  if (hasP && y.quota != null) sint.push(`L'Italia pesa il ${n0p(y.quota)} del fatturato totale contro il ${n0p(p.quota)} del ${a1}.`);
+  if (hasP) sint.push(`Clienti attivi ${y.nCli} contro ${p.nCli} (stesso periodo ${a1}); nuovi ${nu.length}; ${fe.length} ${fe.length === 1 ? 'cliente del' : 'clienti del'} ${a1} non ${fe.length === 1 ? 'ha' : 'hanno'} ancora comprato nel ${A}.`);
+  if (y.cs.length && y.f > 0) sint.push(`Il primo cliente italiano è ${esc(y.cs[0].nome)} con ${eur(y.cs[0].ytd[A])} (${n0p(100 * y.cs[0].ytd[A] / y.f)} del fatturato Italia).`);
+  // grafici
+  const cum = a => { let c = 0; return K.fat[a].map((v, m) => (a === A && m >= nM) ? null : (c += v)); };
+  const lineeC = anni.map((a, i) => Y[a].ha ? { n: String(a), c: COL_ANNO[i], v: cum(a) } : null).filter(Boolean);
+  const cCum = svgGrafico({ titolo: 'Fatturato Italia da inizio anno, cumulato, anni a confronto', lab: MESI3, h: 240, line: lineeC });
+  const letCum = `A fine ${MESI_NOME[nM - 1]}: ${eur(y.f)} nel ${A}${hasP ? `, ${eur(p.f)} nel ${a1}` : ''}${hasQ ? `, ${eur(q.f)} nel ${a0}` : ''}. ${hasP ? `Il ${a1} è chiuso a ${eur(p.fAnno)} per i clienti italiani` : ''}${hasQ ? `, il ${a0} a ${eur(q.fAnno)}` : ''}.`;
+  const trim = a => [0, 1, 2, 3].map(t => sum(K.fat[a].slice(3 * t, 3 * t + 3).filter((v, i) => a !== A || 3 * t + i < nM)));
+  const inc = [0, 1, 2, 3].filter(t => 3 * t + 3 > nM);
+  const cTrim = svgGrafico({ titolo: 'Fatturato Italia per trimestre', lab: ['T1', 'T2', 'T3', 'T4'], stack: false, bar: anni.map((a, i) => Y[a].ha ? { n: String(a), c: COL_ANNO[i], v: trim(a), ghost: a === A ? inc : [] } : null).filter(Boolean) });
+  const tA = trim(A), tP = trim(a1);
+  const letTrim = hasP ? [0, 1, 2, 3].map(t => inc.includes(t) ? (tA[t] ? `T${t + 1}: ${eur(tA[t])} contro ${eur(tP[t])} (solo ${nM - 3 * t} ${nM - 3 * t === 1 ? 'mese' : 'mesi'}: non confrontabile)` : null) : `T${t + 1}: ${eur(tA[t])} contro ${eur(tP[t])} (${fr(tA[t], tP[t])})`).filter(Boolean).join(' · ') + '. Il trimestre in corso, se incompleto, è tratteggiato.' : '';
+  // primi clienti
+  const top = y.cs.slice(0, 10), mt = Math.max(1, ...top.map(c => c.ytd[A]));
+  const tabTop = `<div class="scroll"><table class="ce"><tr><th>Cliente</th><th class="num">Ricavi ${A}</th><th class="num">% Italia</th><th class="num">${a1} stesso periodo</th><th class="num">Differenza</th></tr>
+    ${top.map(c => { const d = c.ytd[A] - c.ytd[a1]; return `<tr><td><a href="#" class="lnk" onclick="UI.itScheda(${c.conto});return false">${esc(c.nome)}</a>${c.citta ? `<span class="d2">${esc(c.citta)}</span>` : ''}</td><td class="num">${eur(c.ytd[A])}${hb1(c.ytd[A], mt)}</td><td class="num">${pct(c.ytd[A], y.f)}</td><td class="num">${eur(c.ytd[a1])}</td><td class="num ${d > 0.5 ? 'good' : d < -0.5 ? 'bad' : ''}">${segnato(d)}</td></tr>`; }).join('')}</table></div>`;
+  const letTop = `Primi 10 clienti italiani per fatturato ${lab} ${A}: pesano ${n0p(100 * sum(top, c => c.ytd[A]) / (y.f || 1))} del fatturato Italia. Il nome apre la scheda del cliente.`;
+  // crediti
+  const mc = Math.max(1, ...cr.l.slice(0, 8).map(c => c.aperto));
+  const tabCr = cr.l.length ? `<div class="scroll"><table class="ce"><tr><th>Cliente</th><th class="num">Da incassare</th><th class="num">di cui scaduto</th><th class="num">Ritardo max</th></tr>
+    ${cr.l.slice(0, 8).map(c => `<tr><td><a href="#" class="lnk" onclick="UI.itScheda(${c.conto});return false">${esc(c.nome)}</a></td><td class="num">${eur(c.aperto)}${hb1(c.aperto, mc)}</td><td class="num ${c.scaduto > 0.5 ? 'warn' : ''}">${eur(c.scaduto)}</td><td class="num">${c.rit > 0 ? c.rit + ' gg' : '–'}</td></tr>`).join('')}
+    <tr class="tot"><td>Totale (${cr.l.length} clienti, ${cr.n} partite)</td><td class="num">${eur(cr.aperto)}</td><td class="num">${eur(cr.scaduto)}</td><td></td></tr></table></div>` : '<div class="small muted">Nessuna partita aperta verso clienti italiani.</div>';
+  const letCr = `Sola consultazione: sono le stesse partite di «Crediti e debiti» (fatture e RiBa aperte, IVA compresa), filtrate sui clienti italiani. Per incassi, dilazioni e solleciti l'Italia non ha ancora una gestione.`;
+  // prodotti
+  let prod = '';
+  if (righeOk()) {
+    const F = calcFam(), ag = famAgg(F, { area: 'italia', y: A, nM }), ag1 = famAgg(F, { area: 'italia', y: a1, nM }), tt = sum([...ag.values()], x => x.v);
+    const rk = FAM_LISTA.map(([f]) => f).filter(f => FAM_PRODOTTO.has(f)).map(f => [f, (ag.get(f) || ZF).v, (ag1.get(f) || ZF).v]).filter(r => Math.abs(r[1]) > 0.5).sort((a, b) => b[1] - a[1]).slice(0, 6), mx = Math.max(1, ...rk.map(r => r[1]));
+    prod = `<div class="scroll"><table class="ce"><tr><th>Famiglia</th><th class="num">Ricavi ${A}</th><th class="num">% Italia</th><th>Var. su ${a1}</th></tr>${rk.map(([f, v, b]) => `<tr><td>${esc(f)}</td><td class="num">${eur(v)}${hb1(v, mx)}</td><td class="num">${pct(v, tt)}</td><td>${chipF(v, b, hasP)}</td></tr>`).join('')}</table></div>
+      <div style="margin-top:8px"><button onclick="UI.go('it_prodotti')">Classifica completa →</button></div>`;
+  } else prod = S._righeErr ? `<div class="alert bad">Righe delle fatture non lette: ${esc(S._righeErr.msg)}. <button onclick="UI.righeRiprova()">Riprova</button></div>` : '<div class="small muted">Leggo le righe delle fatture…</div>';
+  // anno per anno
+  const nd = '<span class="muted">n.d.</span>', cel = v => `<td class="num">${v}</td>`;
+  const rA = (t, f, fmt, ch) => `<tr><td>${t}</td>${[a0, a1, A].map(a => cel(f(a) == null ? nd : fmt(f(a)))).join('')}<td>${ch || ''}</td></tr>`;
+  const tabA = `<div class="scroll"><table class="ce"><tr><th>Voce</th><th class="num">${a0}, anno</th><th class="num">${a1}, anno</th><th class="num">${A}, ${lab}</th><th>${A} su ${a1}, ${lab}</th></tr>
+    ${rA('Fatturato Italia', a => a === A ? Y[a].f : Y[a].ha ? Y[a].fAnno : null, eur, hasP ? chipV(vF) : '')}
+    ${rA('Quota sul fatturato totale', a => a === A ? Y[a].quota : Y[a].ha ? Y[a].quotaAnno : null, n0p, hasP ? punti(y.quota, p.quota, true, true) : '')}
+    ${rA(`Fatturato Italia, ${lab} (stessi mesi)`, a => Y[a].ha ? Y[a].f : null, eur, '')}
+    ${rA(`Clienti attivi, ${lab}`, a => Y[a].ha ? Y[a].nCli : null, v => String(v), hasP ? chipV(vN) : '')}
+    ${rA(`Fatture emesse, ${lab}`, a => Y[a].ha ? Y[a].ven : null, v => String(v), hasP ? chipV(vV) : '')}
+    ${rA(`Importo medio per fattura, ${lab}`, a => Y[a].ha ? Y[a].medio : null, eur, hasP && vM ? chipV(vM) : '')}
+  </table></div>`;
+  const letA = `Le colonne ${a0} e ${a1} del fatturato sono anni interi; le righe «${lab}» confrontano gli stessi mesi dei tre anni. ${a0} e ${a1} dal vecchio gestionale, ${A} da NTS. «Italia» = clienti con paese Italia in anagrafica (se manca, dalla partita IVA; i clienti senza dati sono contati in Italia).`;
+  const riga = (t, arr, tot) => `<tr><td class="nowrap">${t}</td>${arr.map(v => `<td class="num">${v == null ? '–' : eur(v)}</td>`).join('')}<td class="num">${tot == null ? '' : eur(tot)}</td></tr>`;
+  const righeN = anni.filter(a => Y[a].ha).map(a => riga(`Fatturato Italia ${a}`, K.fat[a].map((v, m) => a === A && m >= nM ? null : v), a === A ? Y[a].f : Y[a].fAnno)).join('');
+  const tab = `<details class="piano" style="margin-top:14px"><summary><span class="nm">I numeri dei grafici, mese per mese</span><span class="small muted">per le verifiche</span></summary><div class="body"><div class="scroll"><table class="ce"><tr><th>Voce</th>${MESI3.map(l => `<th class="num">${l}</th>`).join('')}<th class="num">${nM >= 12 ? 'anno' : 'periodo'}</th></tr>${righeN}</table></div>
+    <div class="small" style="margin-top:10px">Controllo ${lab} ${A}: Italia ${eur(y.f)} + estero ${eur(sum(Ke.fat[A].slice(0, nM)))} = ${eur(y.f + sum(Ke.fat[A].slice(0, nM)))}; fatturato totale della pagina «Anno su anno» ${eur(sum(T.fat[A].slice(0, nM)))}.</div></div></div></details>`;
+  return `<div class="head"><h2>Clienti Italia · panoramica</h2><span class="small muted">${a0}, ${a1} e ${A} a parità di mesi (${lab})</span></div>${bannerIt()}
+  ${kpi}
+  ${sint.length ? `<div class="card" style="margin-bottom:14px"><h3>In sintesi</h3><div class="small">${sint.join(' ')}</div></div>` : ''}
+  <div class="stack">
+  ${cardIt('Fatturato Italia da inizio anno, anni a confronto', cCum, letCum)}
+  <div class="rowg">${cardIt('Fatturato Italia per trimestre', cTrim, letTrim)}${cardIt('Primi clienti italiani', tabTop, letTop)}</div>
+  <div class="rowg">${cardIt('Famiglie di prodotto più vendute in Italia', prod, `Ricavi ${A}, ${lab}, per famiglia (macchine, ricambi e accessori).`)}${cardIt('Crediti verso clienti italiani', tabCr, letCr)}</div>
+  ${cardIt('Anno per anno', tabA, letA)}
+  </div>${tab}`;
+}
+// ---------- Elenco clienti Italia ----------
+function pageItaliaClienti() {
+  const testa = `<div class="head"><h2>Clienti Italia · elenco clienti</h2></div>${bannerIt()}`;
+  const att = assicuraAnno(testa); if (att) return att;
+  const okR = righeOk(), K = calcClienti('italia'), { A, nM, anni } = K, a1 = A - 1, a0 = A - 2, lab = labPer(nM), cr = creditiIt(), it = S.it, F = okR ? calcFam() : null;
+  const cnt = { attivi: K.clienti.filter(p => p.attivo).length, nuovi: K.clienti.filter(p => p.nuovo).length, fermi: K.clienti.filter(p => p.fermo).length, tutti: K.clienti.length };
+  const filtri = [['attivi', `Hanno comprato nel ${A}`], ['nuovi', 'Nuovi'], ['fermi', 'Non ancora tornati'], ['tutti', 'Tutti']];
+  const q = it.cerca.trim().toLowerCase();
+  let rows = K.clienti.filter(p => it.filtro === 'tutti' || (it.filtro === 'attivi' && p.attivo) || (it.filtro === 'nuovi' && p.nuovo) || (it.filtro === 'fermi' && p.fermo));
+  if (q) rows = rows.filter(p => p.nome.toLowerCase().includes(q) || p.citta.toLowerCase().includes(q) || String(p.conto).includes(q));
+  const prin = c => { if (!F) return ''; const m = new Map(); (F.perC.get(c) || []).forEach(x => { if (x.y === A && x.m < nM && FAM_PRODOTTO.has(x.f)) m.set(x.f, (m.get(x.f) || 0) + x.v); }); const b = [...m.entries()].sort((a, c2) => c2[1] - a[1])[0]; return b && b[1] > 0.5 ? b[0] : ''; };
+  const val = { nome: p => p.nome.toLowerCase(), a2: p => p.anno[a0], a1: p => p.anno[a1], ytd: p => p.ytd[A], var: p => p.ytd[A] - p.ytd[a1], n: p => p.n[A], ultimo: p => p.ultimo || '', cred: p => (cr.map.get(p.conto) || { aperto: 0 }).aperto }[it.ord] || (p => p.ytd[A]);
+  rows = rows.slice().sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : a.nome.localeCompare(b.nome)) * it.dir; });
+  const tot = k => sum(rows, p => k(p)), mostra = it.tutti || q ? rows : rows.slice(0, 80);
+  const th = (k, t, num, tip) => `<th class="${num ? 'num ' : ''}ord${it.ord === k ? ' on' : ''}" onclick="UI.itOrd('${k}')"${tip ? ` title="${esc(tip)}"` : ''}>${t}${it.ord === k ? (it.dir < 0 ? ' ▼' : ' ▲') : ''}</th>`;
+  const tr = p => { const d = p.ytd[A] - p.ytd[a1], c = cr.map.get(p.conto);
+    return `<tr><td><a href="#" class="lnk" onclick="UI.itScheda(${p.conto});return false">${esc(p.nome)}</a>${p.nuovo ? ' <span class="pill good">nuovo</span>' : p.fermo ? ' <span class="pill warn">non ancora tornato</span>' : ''}${p.citta ? `<span class="d2">${esc(p.citta)}</span>` : ''}</td>
+      <td class="num">${p.anno[a0] ? eur(p.anno[a0]) : '–'}</td><td class="num">${p.anno[a1] ? eur(p.anno[a1]) : '–'}</td><td class="num">${p.ytd[A] ? eur(p.ytd[A]) : '–'}</td><td class="num ${d > 0.5 ? 'good' : d < -0.5 ? 'bad' : ''}">${segnato(d)}</td><td class="num">${p.n[A] || '–'}</td><td class="nowrap">${p.ultimo ? fmtD(p.ultimo) : '–'}</td><td>${okR ? esc(prin(p.conto)) : '…'}</td>
+      <td class="num">${c ? eur(c.aperto) : '–'}</td><td class="num ${c && c.scaduto > 0.5 ? 'warn' : ''}">${c && c.scaduto > 0.5 ? eur(c.scaduto) : '–'}</td></tr>`; };
+  const tabC = `<div class="scroll"><table class="ce"><tr>${th('nome', 'Cliente')}${th('a2', `${a0}, anno`, 1)}${th('a1', `${a1}, anno`, 1)}${th('ytd', `${A}, ${lab}`, 1)}${th('var', `Differenza su ${a1}`, 1, `${A} ${lab} meno lo stesso periodo del ${a1}`)}${th('n', `Fatture ${A}`, 1)}${th('ultimo', 'Ultimo acquisto')}<th>Prodotto principale</th>${th('cred', 'Da incassare', 1)}<th class="num">di cui scaduto</th></tr>
+    <tr class="tot"><td>Totale (${rows.length} ${rows.length === 1 ? 'cliente' : 'clienti'})</td><td class="num">${eur(tot(p => p.anno[a0]))}</td><td class="num">${eur(tot(p => p.anno[a1]))}</td><td class="num">${eur(tot(p => p.ytd[A]))}</td><td class="num">${segnato(tot(p => p.ytd[A] - p.ytd[a1]))}</td><td class="num">${tot(p => p.n[A])}</td><td></td><td></td><td class="num">${eur(tot(p => (cr.map.get(p.conto) || { aperto: 0 }).aperto))}</td><td class="num">${eur(tot(p => (cr.map.get(p.conto) || { scaduto: 0 }).scaduto))}</td></tr>
+    ${mostra.map(tr).join('')}</table></div>${rows.length > mostra.length ? `<div style="margin-top:8px"><button onclick="UI.itTutti()">Mostra tutti i ${rows.length} clienti</button></div>` : ''}${!rows.length ? '<div class="small muted" style="margin-top:8px">Nessun cliente con questo filtro.</div>' : ''}`;
+  const scheda = it.sel != null ? schedaClienteIt(K, F, cr) : '';
+  return `<div class="head"><h2>Clienti Italia · elenco clienti</h2><span class="small muted">${K.clienti.length} clienti italiani con fatture dal ${a0}</span></div>${bannerIt()}
+  ${scheda}
+  <div class="card"><div class="tabs" style="margin:0 0 10px">${filtri.map(([k, l]) => `<button class="${it.filtro === k ? 'on' : ''}" onclick="UI.itFiltro('${k}')">${l} (${cnt[k]})</button>`).join('')}</div>
+    <div class="row" style="margin-bottom:10px"><input class="search" placeholder="cerca cliente o città" value="${esc(it.cerca)}" oninput="UI.itCerca(this.value)"></div>
+    ${tabC}
+    <div class="small muted" style="margin-top:8px">Fatturato = fatture meno note di credito, IVA esclusa; «${A}, ${lab}» e «Differenza» sono a parità di mesi. <b>Nuovo</b>: nessun acquisto nel ${a0} e nel ${a1}. <b>Non ancora tornato</b>: ha comprato nel ${a1} ma non nel ${A}. «Da incassare» è sola consultazione (stesse partite di Crediti e debiti). Il nome apre la scheda del cliente. Prodotto principale = famiglia con più ricavi nel ${A}${okR ? '' : ' (le righe delle fatture si stanno leggendo)'}.</div></div>`;
+}
+function schedaClienteIt(K, F, cr) {
+  const { A, nM } = K, a1 = A - 1, a0 = A - 2, lab = labPer(nM), p = K.clienti.find(x => x.conto === S.it.sel);
+  if (!p) return '';
+  const c = cr.map.get(p.conto), n0p = v => v == null ? '–' : n1(v) + '%';
+  const vF = variaz(p.ytd[A], p.ytd[a1], true, 2);
+  const kpi = `<div class="row4">
+    ${kpiBox(`Fatturato ${A}, ${lab}`, eur(p.ytd[A]), chipV(p.ytd[a1] > 0.5 ? vF : null, `contro ${eur(p.ytd[a1])} nel ${a1}`))}
+    ${kpiBox('Anni interi', `${eur(p.anno[a1])}`, `${a1}; nel ${a0}: ${eur(p.anno[a0])}`)}
+    ${kpiBox('Ultimo acquisto', p.ultimo ? fmtD(p.ultimo) : '–', `prima fattura dal ${a0}: ${p.primo ? fmtD(p.primo) : '–'} · fatture ${A}, ${lab}: ${p.n[A]}`)}
+    ${kpiBox('Da incassare', eur(c ? c.aperto : 0), c ? `${eur(c.scaduto)} scaduti${c.rit > 0 ? `, ritardo massimo ${c.rit} giorni` : ''} · ${c.n} partite` : 'nessuna partita aperta')}
+  </div>`;
+  const cum = a => { let t = 0; return (p.m[a] || Array(12).fill(0)).map((v, m) => (a === A && m >= nM) ? null : (t += v)); };
+  const lineeC = K.anni.filter(a => p.anno[a] !== 0 || a === A).map(a => ({ n: String(a), c: COL_ANNO[a - (A - 2)], v: cum(a) }));
+  const graf = svgGrafico({ titolo: 'Fatturato del cliente da inizio anno, cumulato', lab: MESI3, h: 200, line: lineeC });
+  // che cosa compra
+  let prodT = '<div class="small muted">Leggo le righe delle fatture…</div>';
+  if (F) {
+    const ag = K.anni.map(a => famAgg(F, { area: 'tutti', y: a, nM: 12, conto: p.conto })), fl = FAM_LISTA.map(([f]) => f).filter(f => ag.some(m => Math.abs((m.get(f) || ZF).v) > 0.5)).sort((x, z) => (ag[2].get(z) || ZF).v - (ag[2].get(x) || ZF).v || sum(ag, m => (m.get(z) || ZF).v) - sum(ag, m => (m.get(x) || ZF).v));
+    prodT = fl.length ? `<div class="scroll"><table class="ce"><tr><th>Famiglia</th>${K.anni.map(a => `<th class="num">${a}${a === A ? ', finora' : ''}</th>`).join('')}<th class="num">Pezzi ${A}</th></tr>
+      ${fl.map(f => `<tr><td>${esc(f)}<span class="d2">${esc(FAM_TIPO[f])}</span></td>${ag.map(m => `<td class="num">${(m.get(f) || ZF).v ? eur((m.get(f) || ZF).v) : '–'}</td>`).join('')}<td class="num">${(ag[2].get(f) || ZF).q ? n0.format(Math.round(ag[2].get(f).q)) : ''}</td></tr>`).join('')}
+      <tr class="tot"><td>Totale fatturato</td>${ag.map(m => `<td class="num">${eur(sum([...m.values()], x => x.v))}</td>`).join('')}<td></td></tr></table></div>` : '<div class="small muted">Nessuna riga di fattura.</div>';
+  }
+  const docs = S._annoDati.docs.filter(d => Number(d.conto) === p.conto && ((d.tipork === 'A' || d.tipork === 'D') && String(d.serie).trim() === '00' || d.tipork === 'N' && d.tipo_cf === 'C')).sort((x, z) => String(z.datdoc).localeCompare(String(x.datdoc)) || String(z.chiave).localeCompare(String(x.chiave))).slice(0, 12);
+  const docT = `<div class="scroll"><table class="ce"><tr><th>Data</th><th>Documento</th><th class="num">Imponibile</th></tr>${docs.map(d => { const [, tk, , sr, nu] = String(d.chiave).split('|'), nc = d.tipork === 'N'; return `<tr><td class="nowrap">${fmtD(d.datdoc)}</td><td>${nc ? 'Nota di credito' : 'Fattura'} ${esc(nu)}/${esc(sr)}</td><td class="num ${nc ? 'bad' : ''}">${eur(nc ? -Number(d.imponibile) : Number(d.imponibile))}</td></tr>`; }).join('')}</table></div>`;
+  const parT = c && c.righe.length ? `<div class="scroll"><table class="ce"><tr><th>Documento</th><th>Scadenza prevista</th><th class="num">Importo</th><th>Stato</th></tr>${c.righe.slice().sort((x, z) => String(x.attesa).localeCompare(String(z.attesa))).map(s => `<tr><td class="nowrap">${s.numdoc ? `n. ${esc(s.numdoc)}${s.alfdoc ? '/' + esc(s.alfdoc) : ''} · ` : ''}${fmtD(s.datdoc)}</td><td class="nowrap">${fmtD(s.attesa)}</td><td class="num">${eur(s.importo)}</td><td>${s.attesa < OGGI ? `<span class="pill warn">scaduta da ${s.ritardo} giorni</span>` : '<span class="pill plain">da scadere</span>'}</td></tr>`).join('')}</table></div>` : '<div class="small muted">Nessuna partita aperta.</div>';
+  return `<div class="card" style="margin-bottom:14px;border-color:#1f7a8c"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><div><div style="font-size:19px;font-weight:700">${esc(p.nome)}</div><div class="small muted">Conto ${p.conto}${p.citta ? ' · ' + esc(p.citta) : ''}</div></div><button onclick="UI.itScheda(null)">Chiudi scheda</button></div>
+    <div style="margin-top:12px">${kpi}</div>
+    <div class="rowg" style="margin-top:14px"><div><h3>Andamento</h3>${graf}</div><div><h3>Che cosa compra (anni interi)</h3>${prodT}</div></div>
+    <div class="rowg" style="margin-top:14px"><div><h3>Ultime fatture</h3>${docT}</div><div><h3>Partite aperte (sola consultazione)</h3>${parT}</div></div></div>`;
+}
+// ---------- Prodotti (clienti Italia) ----------
+function pageItaliaProdotti() {
+  const testa = `<div class="head"><h2>Clienti Italia · prodotti</h2></div>${bannerIt()}`;
+  const att = assicuraAnno(testa); if (att) return att;
+  const { nM } = annoRif();
+  return `<div class="head"><h2>Clienti Italia · prodotti</h2><span class="small muted">ricavi per famiglia di prodotto, solo clienti italiani</span></div>${bannerIt()}<div class="stack">${pannelloFamiglie('italia')}</div>`;
+}
 
 // ---------- Banche e PFN ----------
 const fidoDi = (banca, linea) => (S.data.fidi || []).find(f => f.banca === banca && f.linea === linea) || {};
@@ -1961,6 +2386,8 @@ const chi = () => (S.me && S.me.nome) || S.email;
 const puoElim = () => !!(S.me && S.me.puo_eliminare);
 const UI = {
   go(v, arg) {
+    if (/^it_/.test(v)) S.area = 'italia'; else if (v !== 'stato' && v !== 'impostazioni') S.area = 'estero';
+    try { localStorage.setItem('fiammetta-area', S.area); } catch (e) {}
     S.view = v; S.dett = null;
     if (v === 'scadenziario' && arg) S.filtroRate = arg;
     if (v === 'banche' && arg) S.dett = arg;
@@ -1972,6 +2399,21 @@ const UI = {
   andRiprova() { S._andErr = null; S._keepScroll = true; render(); },
   andTab(t) { S.andTab = t; S._keepScroll = false; render(); },
   annoRiprova() { S._annoErr = null; S._keepScroll = true; render(); },
+  area(a) {
+    const nuova = a === 'italia' ? 'italia' : 'estero'; if (nuova === S.area) return;
+    S._ultima = S._ultima || {}; if (S.view !== 'stato' && S.view !== 'impostazioni') S._ultima[S.area] = S.view;
+    S.area = nuova; const u = S._ultima[nuova]; S.view = u && viste().some(x => x[0] === u) ? u : (nuova === 'italia' ? 'it_pan' : 'oggi'); S.dett = null;
+    try { localStorage.setItem('fiammetta-area', nuova); localStorage.setItem('fiammetta-view', S.view); } catch (e) {} S._keepScroll = false; render();
+  },
+  famAnno(y) { S.fam.y = y; S._keepScroll = true; render(); },
+  famPer(p) { S.fam.per = p; S._keepScroll = true; render(); },
+  famSel(f) { S.fam.sel = f && S.fam.sel !== f ? f : null; S._keepScroll = true; if (S.fam.sel) S._anchor = 'famdett'; render(); },
+  righeRiprova() { S._righeErr = null; S._keepScroll = true; render(); },
+  itFiltro(k) { S.it.filtro = k; S.it.tutti = false; S._keepScroll = true; render(); },
+  itCerca(v) { S.it.cerca = v; S._keepScroll = true; render(); const i = document.querySelector('.search[placeholder]'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } },
+  itOrd(k) { if (S.it.ord === k) S.it.dir = -S.it.dir; else { S.it.ord = k; S.it.dir = k === 'nome' ? 1 : -1; } S._keepScroll = true; render(); },
+  itTutti() { S.it.tutti = true; S._keepScroll = true; render(); },
+  itScheda(c) { S.it.sel = c; if (c != null) { S.area = 'italia'; S.view = 'it_clienti'; try { localStorage.setItem('fiammetta-area', 'italia'); localStorage.setItem('fiammetta-view', 'it_clienti'); } catch (e) {} } S._keepScroll = c == null; render(); },
   pfFiltro(k) { S.partite.pfFiltro = k; S._keepScroll = true; render(); },
   dett(k) { S.dett = (k && S.dett !== k) ? k : null; S._keepScroll = true; render(); const el = document.getElementById('dett'); if (el && S.dett) { const r = el.getBoundingClientRect(); if (r.top > window.innerHeight * 0.75) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
   async fido(banca, linea, campo, valore) {
@@ -2333,7 +2775,7 @@ async function start() {
   try { await loadAll(); } catch (e) { console.error(e); $('#app').innerHTML = `<div class="loading">Non riesco a leggere i dati (${esc(e.message)}).<br><br><button class="btn" onclick="location.reload()">Riprova</button> <button class="btn" onclick="UI.logout()">Esci</button></div>`; return; }
   S.me = S.data.team.find(t => t.email.toLowerCase() === S.email && t.attivo);
   if (!S.me) { await S.sb.auth.signOut(); S.data = null; return renderLogin('Questo utente non è abilitato a Fiammetta. Chiedi ad Andrea di aggiungerlo al team.'); }
-  try { const v = localStorage.getItem('fiammetta-view'); if (v && VISTE.some(x => x[0] === v)) S.view = v; } catch (e) {}
+  try { const a = localStorage.getItem('fiammetta-area'), v = localStorage.getItem('fiammetta-view'); S.area = a === 'italia' || (v && /^it_/.test(v)) ? 'italia' : 'estero'; if (v && viste().some(x => x[0] === v)) S.view = v; else if (S.area === 'italia') S.view = 'it_pan'; } catch (e) {}
   render();
 }
 // Aggiornamento automatico: ogni 2 minuti, e appena la scheda torna in primo piano, Fiammetta chiede al database «quando è arrivato l'ultimo invio del gestionale?»
