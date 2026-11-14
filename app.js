@@ -1367,12 +1367,12 @@ const FAM_DESCR1 = [
   [/acconto|deposit/i, 'Acconti e storni di acconto'],
   [/discount|réduc|reduc.*supp|supplementaire|supplémentaire|detraz|detrarre|\bextra\b|sconto|accredit|credit note|nota di credito|contribut|deducted|rimbors|abbuono|price difference|differenza prezzo|già pagat|gia pagat/i, 'Sconti, accrediti e conguagli'],
   [/trasport|spedizion|shipping|transport/i, 'Trasporti e spese in fattura'],
-  [/install|fumaria|condotto da fumi|collaudo|montaggio|assistenza|manodopera|manutenzion|intervento|avviamento|pulizia/i, 'Installazione e assistenza']
+  [/install|fumaria|condotto da fumi|collaudo|montaggio|assistenza|manodopera|manutenzion|intervento|avviamento|pulizia|prima accensione/i, 'Installazione e assistenza']
 ];
 const FAM_DESCR2 = [
   [/steel reduction|riduzion|\bkit\b|\bset \d|serbatoio|r[eè]servoir|tramoggia|magazzino stoccaggio|\btank|cassetta|vacumatic|centrale aspirante|vernice|senotherm|sicodur|sponda idraulica/i, 'Accessori e kit'],
   [/rulli|piastre in|aste in|alberi per|lavorat|saldat|trialmec|mtmacc|milling|fresatur|blocchetti|dis\. laser|polveri|rottam|cadis/i, 'Lavorazioni per conto terzi'],
-  [/corpo caldaia|sostitu|revision|scheda|rel[eè]\b|brush|cavo|cable|programmatore|keypro|resistenza|glass|vetro|albero inox|motoridu|screen printing/i, 'Ricambi e componenti'],
+  [/corpo caldaia|sostitu|revision|scheda|rel[eè]\b|brush|cavo|cable|programmatore|keypro|resistenza|glass|vetro|albero inox|motoridu|screen printing|rivestiment|rev[eê]tement|drawer|cassett[oi]|fianco|\bvitre\b|braciere|cestell|griglia|refrattar|maiolic|maniglia|\bguid[ae]\b|volantino|back plate|\bbody\b|d[eé]pliant|brochure/i, 'Ricambi e componenti'],
   [/arka|tatano|tyrola|generatore di aria/i, 'Altre macchine'],
   [/norica|pellets? kg|pellets? 15/i, 'Pellet (rivendita)'],
   [/hevo/i, 'Hevo'], [/garda/i, 'Garda'], [/sphera|caldaia a legna/i, 'Sphera'], [/saturno/i, 'Saturno'], [/tepla/i, 'Tepla'], [/ylen|termocuc/i, 'Ylenia'], [/rocco/i, 'Rocco'], [/alaska/i, 'Alaska'],
@@ -1447,7 +1447,8 @@ function calcFam() {
     rr.forEach(r => {
       const v = Number(r.valore) || 0, q = Number(r.quant) || 0; if (!v && !q) return;
       const f = famigliaDi(r.codart, r.descr); if (f === 'Non classificati') nonCl += s * v;
-      put(y, m, c, f, s * v, FAM_MACCHINE.has(f) && v ? s * q : 0); somma += v;
+      const cod = String(r.codart || '').trim().toUpperCase(), reale = cod !== '' && cod !== 'M' && cod !== 'D';
+      put(y, m, c, f, s * v, FAM_MACCHINE.has(f) && v && q && (reale || Math.abs(v / q) >= 400) ? s * q : 0); somma += v; // riga libera con prezzo unitario sotto 400 €: non è una macchina intera (ricambio, brochure…), non conta nei pezzi
     });
     const res = imp - somma; if (Math.abs(res) > 0.005) put(y, m, c, d.tipork === 'D' ? 'Trasporti e spese in fattura' : 'Non classificati', s * res, 0);
   });
