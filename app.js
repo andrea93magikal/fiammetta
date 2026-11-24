@@ -8,10 +8,10 @@ if (!window.supabase) { document.getElementById('app').innerHTML = '<div class="
 // di incasso). Mai nel gestionale.
 // =====================================================================
 const C = window.FIAMMETTA_CONFIG;
-const S = { sb: null, email: '', me: null, view: 'oggi', data: null, loadedAt: 0, modal: null, setPwd: false,
+const S = { sb: null, email: '', me: null, view: 'oggi', docTab: 'da_fare', bancheTab: 'pos', crMese: null, crN: 12, docFiltro: '', data: null, loadedAt: 0, modal: null, setPwd: false,
   filtroRate: 'piani', annoCE: null, mappa: null, cercaConto: '', soloMov: true, busy: false,
   partite: { tab: 'incassi', filtro: 'tutto', cerca: '', pfFiltro: 'aperte' }, clienti: null, dett: null };
-const VISTE = [['oggi', 'Oggi'], ['partite', 'Crediti e debiti'], ['scadenziario', 'Scadenziario'], ['banche', 'Banche e PFN'], ['ce', 'Conto economico'], ['andamento', 'Andamento'], ['stato', 'Stato dati'], ['impostazioni', 'Impostazioni']];
+const VISTE = [['oggi', 'Oggi'], ['partite', 'Crediti e debiti'], ['scadenziario', 'Scadenziario'], ['banche', 'Banche e PFN'], ['documenti', 'Documenti'], ['ce', 'Conto economico'], ['andamento', 'Andamento'], ['stato', 'Stato dati'], ['impostazioni', 'Impostazioni']];
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // de-DE: stesso formato italiano (punto per le migliaia, virgola per i decimali) ma raggruppa anche i numeri a 4 cifre
@@ -74,6 +74,7 @@ async function loadAll() {
   S.data = { stato, ce, sp, banche, rate, piani, scad, par, P, saldi, team, movimenti, regole, R, proforme, stimaBanca, nuovi, anagBanche, fidi, ccUtil, oneri, uniti,
     cast: { banca: castBanca, mov: castMov, riba: castRiba, nts: castNts },
     catena: { ordini: cOrdini, bolle: cBolle, fatture: cFatture, incassi: cIncassi }, docF24, antic, dilazioni: dilaz };
+  S.data.doc = await caricaDoc(true); S._crConf = null;
   collegaCatena();
   await riconcilia();
   arricchisci();
@@ -621,7 +622,7 @@ function tooltips() {
 function shell(inner) {
   return `<div class="shell"><aside class="side">
     <div class="brand"><svg class="flame" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2c2 6 9 9 9 17a9 9 0 0 1-18 0c0-4 2-6 3-8 0 3 1 5 3 5 0-5 1-10 3-14z" fill="#d9480f"/><path d="M16 14c1 3 4 4 4 8a4 4 0 0 1-8 0c0-3 2-4 4-8z" fill="#f59f00"/></svg><div><b>Fiammetta</b><small>Magikal · amministrazione</small></div></div>
-    <nav class="nav">${VISTE.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" onclick="UI.go('${k}')">${l}</button>`).join('')}</nav>
+    <nav class="nav">${VISTE.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" onclick="UI.go('${k}')">${l}${k === 'documenti' ? docBadge() : ''}</button>`).join('')}</nav>
     <div class="foot"><div class="info">${esc(S.me ? S.me.nome : S.email)}<br>Gestionale: ${S.data.stato.ultimo_invio ? fmtDT(S.data.stato.ultimo_invio) : 'mai'}<br>Pagina letta alle ${new Date(S.loadedAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}<br>Registrazioni fino al ${fmtD(S.data.stato.ultima_registrazione)}</div><div class="act"><button onclick="UI.reload()">Aggiorna</button><button class="pw" onclick="UI.modal('password')">Password</button><button onclick="UI.logout()">Esci</button></div></div>
   </aside><main class="main">${inner}</main></div>${S.modal ? renderModal() : ''}`;
 }
@@ -635,11 +636,12 @@ function etichette() {
 }
 function render() {
   if (!S.data) return;
-  const page = { oggi: pageOggi, partite: pagePartite, scadenziario: pageScadenziario, ce: pageCE, andamento: pageAndamento, banche: pageBanche, stato: pageStato, impostazioni: pageImpostazioni }[S.view] || pageOggi;
+  const page = { oggi: pageOggi, partite: pagePartite, scadenziario: pageScadenziario, ce: pageCE, andamento: pageAndamento, banche: pageBanche, documenti: pageDocumenti, stato: pageStato, impostazioni: pageImpostazioni }[S.view] || pageOggi;
   const sc = window.scrollY; $('#app').innerHTML = shell(page()); etichette(); tooltips(); document.querySelectorAll('.scroll.gr').forEach(e => { e.scrollLeft = e.scrollWidth; }); window.scrollTo(0, S._keepScroll ? sc : 0); S._keepScroll = false;
   if (S._anchor) { const a = document.getElementById(S._anchor); S._anchor = null; if (a) a.scrollIntoView({ block: 'start' }); }
   const first = document.querySelector('.modal input:not([type=hidden]):not([type=checkbox]),.modal select');
   if (S.modal && S.modal.type === 'dilazione') UI.dilTot();
+  if (S.modal && S.modal.type === 'doc_cr') UI.crCalc();
   const sicuro = document.querySelector('.modal button[autofocus]');
   if (sicuro && S.modal && !S.modal._f) { sicuro.focus(); S.modal._f = true; }
   else if (first && S.modal && !S.modal._f) { first.focus(); S.modal._f = true; }
@@ -689,6 +691,7 @@ function pageOggi() {
   return `<div class="head"><h2>Oggi · ${new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2><span class="small muted">registrazioni fino al ${fmtD(D.stato.ultima_registrazione)} · movimenti banca fino al ${fmtD(pos.ultimoMov)} · ${link('stato dei dati', 'stato')}</span></div>
   ${aderRosso.length ? `<div class="alert bad" style="font-size:15px"><b>AdER in zona rossa: ${aderRosso.map(x => esc(x.p.nome) + ' ' + x.s.contatore + '/' + x.s.soglia + ' rate scadute (' + eur(x.s.scadutoImporto) + ')').join(' · ')}.</b> Alla ${aderRosso[0].s.soglia}ª rata non pagata il piano decade automaticamente: dare priorità a questi pagamenti. ${link('Vai al piano', 'scadenziario', 'piani')}</div>` : ''}
   ${daConf.length ? `<div class="alert"><b>${daConf.length} rate scadute senza esito</b> (${eur(sum(daConf, r => r.importo))}): vanno segnate come pagate o saltate nello ${link('Scadenziario', 'scadenziario', 'conferma')}.</div>` : ''}
+  ${docAlertOggi()}
   ${(() => { const c = KA.credem; if (!c || !(c.urgente || c.scadute.length)) return '';
     const u = c.urgente, sc = c.scadute.length ? `Già scaduti in prima nota ${eur(c.totScadute)} (${c.scadute.length === 1 ? 'una tranche' : c.scadute.length + ' tranche'}, rimborso non registrato): da verificare sul portale.` : '';
     return u ? `<div class="alert bad"><b>Credem: entro il ${fmtD(u.scadenza)} servono ${eur(u.cum)} sul c/c per rimborsare gli anticipi.</b> Oggi il c/c è a ${eur(c.saldo)}: mancano ${eur(u.manca)}${c.fido != null ? ` (fido di cassa ${eur(c.fido)})` : ''}. ${sc} ${link('Dettaglio', 'banche', 'anticipi')}</div>` : `<div class="alert"><b>Credem: anticipi scaduti da verificare.</b> ${sc} ${link('Dettaglio', 'banche', 'anticipi')}</div>`; })()}
@@ -1738,7 +1741,7 @@ function dettSoci(pos) {
   return `<div class="row4" style="margin-bottom:12px">${kpiBox('Finanziamento soci (contabile)', eur(pos.soci), 'conto soci c/finanziamento')}${ps.length ? kpiBox('Residuo da piano', eur(sum(ps, p => statoAder(p).residuo)), ps.length + ' piani') : ''}</div>
   ${ps.length ? ps.map(p => cardPiano(p)).join('') : `<div class="card"><p style="margin-top:0">Il piano di rientro del finanziamento soci non è ancora inserito (rimborso previsto da gennaio 2027). Quando è pronto si crea qui: le rate compariranno anche nello Scadenziario e nei prossimi 30 giorni.</p><button class="btn primary" onclick="UI.modal('piano','soci')">Crea il piano di rientro soci</button></div>`}`;
 }
-function pageBanche() {
+function pageBancheBase() {
   const D = S.data, pos = posizione(), c = pos.c, s = pos.s, P = D.P;
   const regData = D.stato.ultima_registrazione;
   const conti = [...D.banche].sort((a, b) => nomeBanca(a.descrizione).localeCompare(nomeBanca(b.descrizione)) || a.categoria.localeCompare(b.categoria));
@@ -1788,7 +1791,7 @@ function pageStato() {
   const daConf = D.rate.filter(r => r.stato_effettivo === 'da_confermare' && r.stato_piano === 'attivo');
   const vecchie = D.proforme.filter(p => p.stato === 'verifica'), daAbb = D.scad.filter(s => s.daAbbinare);
   const bb = bancheCC(pos), senzaFido = bb.filter(x => x.fido == null), senzaTasso = bb.filter(x => x.tasso == null && (x.fido || x.scoperto > 0.5));
-  const ctr = controlliBanca(pos), cast = castelletti(pos);
+  const ctr = controlliBanca(pos), cast = castelletti(pos), DA = DOC().ok ? docAvvisi() : null;
   const voce = (ok, testo, n, dove) => `<li><span>${ok ? '<span class="pill good">ok</span>' : '<span class="pill warn">da fare</span>'} ${testo}</span><b>${n}${dove ? ' · ' + dove : ''}</b></li>`;
   return `<div class="head"><h2>Stato dei dati</h2><button class="btn" onclick="UI.reload()">Aggiorna adesso</button></div>
   <div class="stack"><div class="row2">
@@ -1808,6 +1811,8 @@ function pageStato() {
       ${voce(!D.movimenti.length, 'Segnati in Fiammetta in attesa di NTS', D.movimenti.length, link('vedi', 'partite', 'attesa'))}
       ${voce(!(D.docF24 || []).some(d => d.stato === 'da_inserire'), 'F24 caricati in PDF, di cui inserire scadenza e importo', (D.docF24 || []).filter(d => d.stato === 'da_inserire').length, link('Scadenziario', 'scadenziario', 'piani'))}
       ${voce(!cast.nAvvisi, 'Castelletti: saldi, tranche e documenti anticipati da verificare', cast.nAvvisi, link('vedi', 'banche', 'anticipi'))}
+      ${DA ? voce(!DA.rit.length && !DA.presto.length, 'Documenti di controllo da caricare' + (DA.rit.length ? ` (${DA.rit.length} in ritardo)` : ''), DA.rit.length + DA.presto.length, link('Documenti', 'documenti')) : ''}
+      ${DA ? voce(!DA.dati.length, 'Documenti caricati con dati da inserire (Centrale Rischi)', DA.dati.length, link('Documenti', 'documenti')) : ''}
       ${voce(!senzaFido.length && !senzaTasso.length, 'Fidi e tassi da inserire', [senzaFido.length ? senzaFido.map(x => x.banca).join(', ') + ' (fido)' : '', senzaTasso.length ? senzaTasso.map(x => x.banca).join(', ') + ' (tasso)' : ''].filter(Boolean).join(' · ') || '0', link('Banche', 'banche', 'scoperti'))}
       ${voce(!ctr.ritardi.length, 'Conti uniti al c/c registrati in ritardo', ctr.ritardi.map(x => `${esc(x.u.descrizione)} fermo al ${fmtD(x.u.ultima_registrazione)}`).join(' · ') || '0', link('Banche', 'banche', 'liquidita'))}
       ${voce(!ctr.scarti.length, 'Saldo c/c diverso da quello della banca', ctr.scarti.map(x => `${esc(x.banca)} ${eur(Math.abs(x.r.ctrl.scarto))}`).join(' · ') || '0', link('Banche', 'banche', 'scoperti'))}
@@ -1946,10 +1951,12 @@ function renderModal() {
     <div class="row"><div class="field"><label>Soglia di decadenza (AdER)</label><input name="soglia_decadenza" type="number" placeholder="8"></div><div class="field"><label>Erogato il (finanziamenti)</label><input name="data_erogazione" type="date"></div><div class="field"><label>Note</label><input name="note"></div></div>
     <div class="small muted" style="margin-bottom:10px">Le rate vengono generate automaticamente; l'id del piano si ricava dal nome. Le rate già pagate si segnano dopo, dalla tabella.</div>
     <div class="row"><button class="btn primary">Crea il piano</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  } else if (M.type && /^doc_/.test(M.type)) {
+    h = modalDoc(M);
   } else if (M.type === 'password') {
     h = `<h2>Cambia password</h2><form onsubmit="event.preventDefault();UI.password(this)"><div class="field"><label>Nuova password (almeno 10 caratteri)</label><input name="p1" type="password" autocomplete="new-password" minlength="10" required></div><div class="field"><label>Ripeti</label><input name="p2" type="password" autocomplete="new-password" required></div><div class="row"><button class="btn primary">Salva</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
   }
-  return `<div class="modal-bg" onclick="if(event.target===this)UI.closeModal()"><div class="modal">${h}</div></div>`;
+  return `<div class="modal-bg" onclick="if(event.target===this)UI.closeModal()"><div class="modal${M.wide ? ' wide' : ''}">${h}</div></div>`;
 }
 
 // ---------- Azioni ----------
@@ -1963,7 +1970,8 @@ const UI = {
   go(v, arg) {
     S.view = v; S.dett = null;
     if (v === 'scadenziario' && arg) S.filtroRate = arg;
-    if (v === 'banche' && arg) S.dett = arg;
+    if (v === 'banche' && arg) { if (arg === 'cr') S.bancheTab = 'cr'; else { S.bancheTab = 'pos'; S.dett = arg; } }
+    if (v === 'documenti' && arg) S.docTab = arg;
     if (v === 'partite' && arg) { const [tab, filtro] = arg.split(':'); S.partite.tab = tab; S.partite.filtro = filtro || 'tutto'; S.partite.cerca = ''; }
     try { localStorage.setItem('fiammetta-view', v); } catch (e) {} render();
   },
@@ -2304,6 +2312,614 @@ const UI = {
     await guard(async () => { const { error } = await S.sb.auth.updateUser({ password: p1 }); if (error) throw error; S.modal = null; S.setPwd = false; if (!S.data) start(); else render(); }, 'Password salvata');
   }
 };
+
+// ---------- Documenti di controllo e Centrale Rischi (v2.5) ----------
+// Elenco dei documenti esterni da scaricare e caricare a date fisse (Centrale Rischi, visure, estratti conto, AdER, DURC...) e, per la Centrale Rischi,
+// i dati del mese inseriti a mano. Sono DATI DI CONTROLLO: non cambiano saldi, liquidità, PFN né scadenziario. Tabelle doc_*, cr_* (script 14).
+const MESI_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const meseLabel = ms => ms ? MESI_IT[Number(String(ms).slice(5, 7)) - 1] + ' ' + String(ms).slice(0, 4) : '';
+const ultimoGiornoMese = ms => isoLocal(new Date(Number(String(ms).slice(0, 4)), Number(String(ms).slice(5, 7)), 0));
+const decStr = v => v == null || v === '' ? '' : String(v).replace('.', ',');
+const nuovoId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+const DOC_CAT = { cr: 'Centrale Rischi e visure', fisco: 'Fisco e contributi', banca: 'Banche', contabilita: 'Contabilità', altro: 'Altro' };
+const DOC_FREQ = { mensile: 'mensile', trimestrale: 'trimestrale', quadrimestrale: 'ogni 4 mesi', semestrale: 'semestrale', annuale: 'annuale', una_tantum: 'una volta sola', evento: 'a evento' };
+const DOC_STEP = { mensile: 1, trimestrale: 3, quadrimestrale: 4, semestrale: 6, annuale: 12 };
+const DOC_REF = { mese: 'mese', trimestre: 'trimestre', quadrimestre: 'quadrimestre', semestre: 'semestre', anno: 'anno', scadenza: 'mese della scadenza' };
+const DOC_EXT = /\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt|eml|zip|p7m)$/i, DOC_ACCEPT = '.pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt,.eml,.zip,.p7m';
+const DOC_PREAVVISO = 7; // giorni: da quanti giorni prima della scadenza il documento compare in «Oggi»
+const CR_STATI = [['regolare', 'In regola'], ['sc_fino_90', 'Scaduto o sconfinante fino a 90 giorni'], ['sc_90_180', 'Scaduto o sconfinante da oltre 90 e fino a 180 giorni'], ['sc_oltre_180', 'Scaduto o sconfinante da oltre 180 giorni'], ['inad_prob', 'Inadempienza probabile'], ['sofferenza', 'Sofferenza']];
+const CR_STATO_BREVE = { regolare: 'in regola', sc_fino_90: 'scaduto fino a 90 gg', sc_90_180: 'scaduto 90–180 gg', sc_oltre_180: 'scaduto oltre 180 gg', inad_prob: 'inadempienza probabile', sofferenza: 'sofferenza' };
+const CR_GRAVITA = { regolare: 0, sc_fino_90: 1, sc_90_180: 2, sc_oltre_180: 3, inad_prob: 4, sofferenza: 5 };
+const CR_CAT = { autoliquidante: 'Autoliquidante', scadenza: 'A scadenza', revoca: 'A revoca' };
+const CR_TIPO = { export: 'Export', altro: 'Altro' };
+const CR_GRUPPI = { anticipi: 'Anticipi', cassa: 'Fidi di cassa', finanziamenti: 'Finanziamenti a medio-lungo' };
+const SOGLIA_CONF_CR = 500, SOGLIA_UTILIZZO_CR = 85; // € di differenza tra CR e Fiammetta; % di utilizzo oltre la quale il semaforo è arancione
+const DOC_VUOTO = { ok: false, tipi: [], scad: [], cr: [], righe: [], gar: [], sca: [], ric: [] };
+const DOC = () => (S.data && S.data.doc) || DOC_VUOTO;
+async function caricaDoc(genera) {
+  try {
+    if (genera) { const g = await S.sb.rpc('doc_genera', { orizzonte: 90 }); if (g.error) console.warn('doc_genera', g.error.message); }
+    const [tipi, scad, cr, righe, gar, sca, ric] = await Promise.all([
+      all('doc_tipi', q => q.order('ordine').order('nome')), all('doc_scadenze', q => q.order('scadenza', { nullsFirst: false }).order('creato_il')),
+      all('cr_mesi', q => q.order('mese', { ascending: false })), all('cr_righe', q => q.order('mese').order('ordine')), all('cr_garanzie', q => q.order('mese').order('ordine')),
+      all('cr_scaduti', q => q.order('mese').order('ordine')), all('cr_richieste', q => q.order('mese').order('ordine'))]);
+    return { ok: true, tipi, scad, cr, righe, gar, sca, ric };
+  } catch (e) { console.warn('documenti di controllo non disponibili (script 14 non installato?)', e); return DOC_VUOTO; }
+}
+async function reloadDoc() { S.data.doc = await caricaDoc(false); S._crConf = null; }
+const d10 = v => v ? String(v).slice(0, 10) : null;
+const quandoDoc = gg => gg == null ? '' : gg < 0 ? `in ritardo di ${-gg} ${-gg === 1 ? 'giorno' : 'giorni'}` : gg === 0 ? 'scade oggi' : gg === 1 ? 'scade domani' : `tra ${gg} giorni`;
+// Scadenze con il loro documento: k = da_caricare | ritardo | caricato | dati (caricato, dati da inserire) | saltato; aperta = ancora da caricare e documento non sospeso
+function docElenco() {
+  const D = DOC(), T = new Map(D.tipi.map(t => [t.id, t]));
+  return D.scad.map(s => { const t = T.get(s.tipo_id) || { id: s.tipo_id, nome: s.tipo_id, natura: 'ricorrente', attivo: true, responsabile: '' }, scad = d10(s.scadenza);
+    const k = s.stato === 'saltato' ? 'saltato' : s.stato === 'caricato' ? (s.dati === 'da_inserire' ? 'dati' : 'caricato') : (scad && scad < OGGI ? 'ritardo' : 'da_caricare');
+    return { ...s, t, k, scad, gg: scad ? giorni(OGGI, scad) : null, aperta: s.stato === 'da_caricare' && t.attivo !== false && t.natura !== 'evento' }; });
+}
+const docNome = s => s.t.natura === 'evento' ? (s.titolo || s.t.nome) : s.t.nome + (s.periodo_etichetta ? ' · ' + s.periodo_etichetta : '');
+// Termini di risposta dei documenti evento (PEC, lettere): compaiono in «Oggi» finché non sono segnati come fatti
+const docTermini = () => docElenco().filter(s => s.t.natura === 'evento' && s.termine && !s.termine_fatto_il && s.t.attivo !== false).map(s => ({ ...s, ggT: giorni(OGGI, d10(s.termine)) })).sort((a, b) => a.ggT - b.ggT);
+function docAvvisi() {
+  const el = docElenco(), aperte = el.filter(s => s.aperta), term = docTermini();
+  const rit = aperte.filter(s => s.k === 'ritardo'), presto = aperte.filter(s => s.k === 'da_caricare' && s.gg <= DOC_PREAVVISO);
+  const termUrg = term.filter(s => s.ggT <= DOC_PREAVVISO), dati = el.filter(s => s.k === 'dati' && s.t.attivo !== false);
+  return { aperte, rit, presto, term, termUrg, dati, n: rit.length + presto.length + termUrg.length };
+}
+const docBadge = () => { try { const a = DOC().ok ? docAvvisi() : null; return a && a.n ? ` <span class="nb" title="Documenti in ritardo o in scadenza nei prossimi ${DOC_PREAVVISO} giorni">${a.n}</span>` : ''; } catch (e) { return ''; } };
+// Avviso in «Oggi» (per Andrea e per Miriam): documenti in ritardo o in scadenza entro 7 giorni e termini di risposta alle banche
+function docAlertOggi() {
+  const D = DOC(); if (!D.ok) return '';
+  const a = docAvvisi(); if (!a.n) return '';
+  const righe = [
+    ...a.rit.map(s => ({ o: s.gg, h: `<b>${esc(docNome(s))}</b> · entro il ${fmtD(s.scad)}, <span class="bad">${quandoDoc(s.gg)}</span>${s.t.responsabile ? ` <span class="muted">(${esc(s.t.responsabile)})</span>` : ''}` })),
+    ...a.presto.map(s => ({ o: s.gg, h: `<b>${esc(docNome(s))}</b> · entro il ${fmtD(s.scad)} (${quandoDoc(s.gg)})${s.t.responsabile ? ` <span class="muted">(${esc(s.t.responsabile)})</span>` : ''}` })),
+    ...a.termUrg.map(s => ({ o: s.ggT, h: `<b>Rispondere entro il ${fmtD(d10(s.termine))}</b> · ${esc(docNome(s))}${s.banca ? ' · ' + esc(s.banca) : ''}, ${s.ggT < 0 ? `<span class="bad">${quandoDoc(s.ggT)}</span>` : quandoDoc(s.ggT)}` }))
+  ].sort((x, y) => x.o - y.o);
+  const grave = a.rit.length || a.termUrg.some(s => s.ggT < 0);
+  return `<div class="alert ${grave ? 'bad' : ''}"><b>Documenti di controllo: ${a.n === 1 ? '1 da caricare o da rispettare' : a.n + ' da caricare o da rispettare'}</b> (${a.rit.length ? a.rit.length + ' in ritardo · ' : ''}scadenza entro ${DOC_PREAVVISO} giorni). ${link('Vai ai documenti', 'documenti')}
+    <ul class="dl">${righe.slice(0, 6).map(r => `<li>${r.h}</li>`).join('')}${righe.length > 6 ? `<li class="muted">… e altri ${righe.length - 6}</li>` : ''}</ul></div>`;
+}
+// Regola di scadenza di un documento, a parole
+function docRegola(t) {
+  if (t.natura === 'evento') return t.giorni_preavviso ? `a evento · con la data di revisione, promemoria ${t.giorni_preavviso} giorni prima` : 'a evento: si aggiunge quando arriva';
+  if (t.frequenza === 'una_tantum') return 'una volta sola';
+  const g = t.ancora ? Number(String(t.ancora).slice(8, 10)) : t.giorno, passo = DOC_STEP[t.frequenza] || 1, mesiL = [];
+  const m0 = t.ancora ? Number(String(t.ancora).slice(5, 7)) : t.mese_rif;
+  if (passo > 1 && m0) for (let m = m0; m < m0 + 12; m += passo) mesiL.push(MESI_IT[(m - 1) % 12]);
+  const entro = g == null ? '' : g >= 31 ? 'entro fine mese' : 'entro il ' + g;
+  const dopo = t.periodo_ref === 'scadenza' || !t.mesi_dopo ? '' : t.mesi_dopo === 1 ? ` del mese successivo al ${DOC_REF[t.periodo_ref]}` : ` del ${t.mesi_dopo}° mese successivo al ${DOC_REF[t.periodo_ref]}`;
+  if (!t.ancora && (t.mese_rif == null || t.giorno == null)) return `${DOC_FREQ[t.frequenza]} · <b class="warn">data da impostare</b>`;
+  return `${DOC_FREQ[t.frequenza]}${mesiL.length ? ' (' + mesiL.join(', ') + ')' : ''} · ${entro}${dopo}`;
+}
+// Spiegazioni al passaggio del mouse
+GL.push(
+  ['documenti di controllo', "Elenco dei documenti esterni da scaricare e caricare a date fisse (Centrale Rischi, visure, estratti conto, AdER, DURC...), per tenere sotto controllo che cosa vedono le banche di Magikal. Sono dati di controllo: non cambiano saldi, liquidità, PFN né scadenziario."],
+  ['da caricare', "Scadenza aperta: il documento va scaricato e caricato qui entro la data indicata."],
+  ['in ritardo', "La data di scadenza è passata e il documento non è stato caricato (né saltato con un motivo)."],
+  ['caricato', "File caricato: la scadenza è chiusa. Non serve nessuna conferma separata."],
+  ['caricato · dati da inserire', "Il file è caricato (scadenza chiusa) ma i dati del mese vanno ancora inseriti nel modulo. È un promemoria, non un ritardo."],
+  ['saltato', "Scadenza non rispettata di proposito: resta scritto il motivo."],
+  ['carica file', "Carica il documento sulla scadenza: la scadenza risulta fatta."],
+  ['salta', "Segna la scadenza come saltata, scrivendo il motivo."],
+  ['inserisci i dati', "Apre il modulo con i dati della Centrale Rischi del mese, già compilato con le righe del mese precedente."],
+  ['accordato', "Importo massimo che la banca ha concesso su quella linea, come risulta dalla Centrale Rischi."],
+  ['accordato operativo', "Parte dell'accordato che la banca consente davvero di usare. Se l'utilizzato lo supera c'è uno sconfino."],
+  ['utilizzato', "Importo realmente usato su quella linea, come risulta dalla Centrale Rischi a fine mese."],
+  ['sconfino', "Quanto l'utilizzato supera l'accordato operativo: massimo tra zero e (utilizzato − accordato operativo), calcolato da Fiammetta riga per riga."],
+  ['sconfinamenti', "Somma degli sconfini delle righe del mese: per ogni rapporto, quanto l'utilizzato supera l'accordato operativo."],
+  ['saldo medio', "Saldo medio del mese del rapporto (solo per i rapporti a revoca, come i fidi di cassa)."],
+  ['importo garantito', "Parte dell'esposizione coperta da una garanzia (per esempio la fideiussione dei soci)."],
+  ['stato del rapporto', "Classificazione della banca in Centrale Rischi: in regola, scaduto o sconfinante da meno di 90 giorni, da 90 a 180, oltre 180, inadempienza probabile, sofferenza."],
+  ['stato peggiore', "Lo stato peggiore tra i rapporti. Da «scaduto o sconfinante da oltre 90 giorni» in su il semaforo è rosso."],
+  [/^utilizzo( %)?$/, "Utilizzato diviso accordato. Sopra l'85% in totale il semaforo diventa arancione."],
+  ['mesi puliti', "Mesi consecutivi, fino all'ultimo, senza sconfinamenti, senza stati diversi da «in regola» e senza crediti scaduti impagati."],
+  ['semaforo', "Rosso: rapporto scaduto o sconfinante da oltre 90 giorni (o peggio). Arancione: c'è uno sconfino, un credito scaduto impagato, un rapporto scaduto da meno di 90 giorni oppure l'utilizzo totale supera l'85%. Verde: nessuna di queste."],
+  ['come ci vedono le banche', "Quello che risulta alle banche, dalla Centrale Rischi di Banca d'Italia: accordato, utilizzato, sconfini e stato dei rapporti, mese per mese, con il confronto con la contabilità di Fiammetta."],
+  [/^confronto con fiammetta/, "Utilizzato della Centrale Rischi a fine mese confrontato con il saldo contabile di Fiammetta alla stessa data, e accordato della CR con i fidi inseriti in Fiammetta. Oltre 500 € di differenza il confronto va verificato."],
+  ['prima informazione', "Richiesta di una banca alla Centrale Rischi su Magikal, di solito quando valuta un nuovo affidamento."]
+);
+// ---- Pagina «Documenti» ----
+const pillDoc = s => ({ da_caricare: '<span class="pill plain">da caricare</span>', ritardo: '<span class="pill bad">in ritardo</span>', caricato: '<span class="pill good">caricato</span>', dati: '<span class="pill warn">caricato · dati da inserire</span>', saltato: '<span class="pill plain">saltato</span>' }[s.k]);
+const btnFile = s => s.file_percorso ? `<button class="btn sm" onclick="UI.docApri('${s.id}')">Apri file</button>` : '';
+function pageDocumenti() {
+  const D = DOC();
+  if (!D.ok) return `<div class="head"><h2>Documenti di controllo</h2></div><div class="alert bad"><b>L'archivio dei documenti non è ancora installato nel database.</b> Va lanciato una volta lo script 14 (fiammetta-14-documenti-controllo.sql) dall'editor SQL di Supabase; poi questa pagina si attiva da sola.</div>`;
+  const tab = S.docTab || 'da_fare', A = docAvvisi(), el = docElenco();
+  const tabs = [['da_fare', 'Da fare' + (A.aperte.length + A.dati.length + A.term.length ? ` (${A.aperte.length + A.dati.length + A.term.length})` : '')], ['archivio', 'Archivio'], ['eventi', 'Comunicazioni e documenti evento'], ['elenco', 'Elenco dei documenti']];
+  const riga = s => `<tr class="${s.k === 'ritardo' ? 'zrr' : ''}"><td>${esc(docNome(s))}${s.t.dove_si_scarica ? `<span class="d2">${esc(s.t.dove_si_scarica)}</span>` : ''}${s.nota ? `<span class="d2">${esc(s.nota)}</span>` : ''}</td>
+    <td class="nowrap ${s.k === 'ritardo' ? 'bad' : ''}">${fmtD(s.scad)}<span class="d2 ${s.k === 'ritardo' ? 'rit' : ''}">${quandoDoc(s.gg)}</span></td><td>${esc(s.t.responsabile || '')}</td><td>${pillDoc(s)}</td>
+    <td class="right"><button class="btn sm primary" onclick="UI.docCarica('${s.id}')">Carica file</button> <button class="btn sm" onclick="UI.docSalta('${s.id}')">Salta</button></td></tr>`;
+  let corpo = '';
+  if (tab === 'da_fare') {
+    const kp = [kpiBox('In ritardo', String(A.rit.length), 'scadenza passata, file non caricato', A.rit.length ? 'bad' : 'good'), kpiBox('Da caricare entro ' + DOC_PREAVVISO + ' giorni', String(A.presto.length), 'compaiono anche in «Oggi»', A.presto.length ? 'warn' : ''), kpiBox('Da caricare in tutto', String(A.aperte.length), 'scadenze aperte dei prossimi 90 giorni'), kpiBox('Dati da inserire', String(A.dati.length), 'file caricato, modulo da compilare', A.dati.length ? 'warn' : '')];
+    const aperte = A.aperte.slice().sort((a, b) => a.scad.localeCompare(b.scad));
+    corpo = `<div class="card" style="margin-bottom:12px"><div class="row4">${kp.join('')}</div></div>
+    <div class="card"><h3>Da caricare</h3>${aperte.length ? `<div class="scroll"><table class="resp"><tr><th>Documento</th><th>Entro</th><th>Chi</th><th>Stato</th><th></th></tr>${aperte.map(riga).join('')}</table></div>` : '<div class="muted">Niente da caricare: tutto in regola.</div>'}
+      <div class="small muted" style="margin-top:8px">Caricando il file la scadenza risulta fatta: non serve nessuna conferma. «Salta» chiede il motivo e lascia traccia.</div></div>
+    ${A.dati.length ? `<div class="card" style="margin-top:12px"><h3>Caricati, con dati da inserire</h3><div class="scroll"><table class="resp"><tr><th>Documento</th><th>Caricato</th><th>Stato</th><th></th></tr>${A.dati.map(s => `<tr><td>${esc(docNome(s))}</td><td class="nowrap">${fmtD(s.caricato_il)}<span class="d2">${esc(s.caricato_da || '')}</span></td><td>${pillDoc(s)}</td><td class="right">${btnFile(s)} <button class="btn sm primary" onclick="UI.crApri('${s.periodo}-01','${s.id}')">Inserisci i dati</button></td></tr>`).join('')}</table></div><div class="small muted" style="margin-top:8px">È un promemoria, non un ritardo: la scadenza è già chiusa.</div></div>` : ''}
+    ${A.term.length ? `<div class="card" style="margin-top:12px"><h3>Termini di risposta alle banche</h3><div class="scroll"><table class="resp"><tr><th>Documento</th><th>Entro</th><th>Banca</th><th></th></tr>${A.term.map(s => `<tr class="${s.ggT < 0 ? 'zrr' : ''}"><td>${esc(docNome(s))}${s.data_revisione ? `<span class="d2">revisione del ${fmtD(d10(s.data_revisione))}</span>` : ''}${s.nota ? `<span class="d2">${esc(s.nota)}</span>` : ''}</td><td class="nowrap ${s.ggT < 0 ? 'bad' : ''}">${fmtD(d10(s.termine))}<span class="d2 ${s.ggT < 0 ? 'rit' : ''}">${quandoDoc(s.ggT)}</span></td><td>${esc(s.banca || '')}</td><td class="right">${btnFile(s)} <button class="btn sm primary" onclick="UI.docTermineFatto('${s.id}')">Fatto</button></td></tr>`).join('')}</table></div></div>` : ''}`;
+  } else if (tab === 'archivio') {
+    const f = S.docFiltro || '', tipi = D.tipi.filter(t => t.natura === 'ricorrente');
+    const arch = el.filter(s => s.t.natura === 'ricorrente' && s.stato !== 'da_caricare' && (!f || s.tipo_id === f)).sort((a, b) => String(b.scad || '').localeCompare(String(a.scad || '')));
+    corpo = `<div class="card"><div class="row" style="margin-bottom:10px"><div class="field" style="max-width:420px"><label>Documento</label><select onchange="UI.docFiltro(this.value)"><option value="">Tutti</option>${tipi.map(t => `<option value="${esc(t.id)}" ${f === t.id ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div></div>
+      ${arch.length ? `<div class="scroll"><table class="resp"><tr><th>Documento</th><th>Scadenza</th><th>Stato</th><th>Caricato</th><th></th></tr>${arch.map(s => `<tr><td>${esc(docNome(s))}${s.nota ? `<span class="d2">${esc(s.nota)}</span>` : ''}${s.motivo ? `<span class="d2">motivo: ${esc(s.motivo)}</span>` : ''}</td><td class="nowrap">${fmtD(s.scad)}</td><td>${pillDoc(s)}${s.stato === 'caricato' && !s.file_percorso ? '<span class="d2">senza file</span>' : ''}</td><td class="nowrap">${s.caricato_il ? fmtD(s.caricato_il) + `<span class="d2">${esc(s.caricato_da || '')}${s.file_nome ? ' · ' + esc(s.file_nome) : ''}</span>` : ''}</td>
+        <td class="right">${btnFile(s)} ${s.stato === 'caricato' ? `<button class="btn sm" onclick="UI.docCarica('${s.id}')">${s.file_percorso ? 'Sostituisci file' : 'Carica file'}</button>` : ''} ${s.t.modulo === 'cr' && s.stato === 'caricato' ? `<button class="btn sm ${s.dati === 'da_inserire' ? 'primary' : ''}" onclick="UI.crApri('${s.periodo}-01','${s.id}')">${s.dati === 'da_inserire' ? 'Inserisci i dati' : 'Dati CR'}</button>` : ''} ${s.stato === 'saltato' ? `<button class="btn sm" onclick="UI.docRiapri('${s.id}')">Riapri</button>` : ''}</td></tr>`).join('')}</table></div>` : '<div class="muted">Nessun documento caricato o saltato finora.</div>'}</div>`;
+  } else if (tab === 'eventi') {
+    const ev = el.filter(s => s.t.natura === 'evento').sort((a, b) => String(d10(b.data_documento) || d10(b.creato_il)).localeCompare(String(d10(a.data_documento) || d10(a.creato_il))));
+    corpo = `<div class="card"><div class="head" style="margin-bottom:8px"><h3 style="margin:0">PEC, lettere e delibere delle banche</h3><button class="btn primary" onclick="UI.docEvento()">Aggiungi documento</button></div>
+      ${ev.length ? `<div class="scroll"><table class="resp"><tr><th>Data</th><th>Documento</th><th>Banca</th><th>Termine</th><th></th></tr>${ev.map(s => { const aperto = s.termine && !s.termine_fatto_il, gg = s.termine ? giorni(OGGI, d10(s.termine)) : null;
+        return `<tr><td class="nowrap">${fmtD(d10(s.data_documento))}</td><td>${esc(docNome(s))}<span class="d2">${esc(s.t.nome)}${s.data_revisione ? ' · revisione del ' + fmtD(d10(s.data_revisione)) : ''}</span>${s.nota ? `<span class="d2">${esc(s.nota)}</span>` : ''}${s.file_percorso ? '' : '<span class="d2">senza file</span>'}</td><td>${esc(s.banca || '')}</td>
+        <td class="nowrap ${aperto && gg < 0 ? 'bad' : ''}">${s.termine ? fmtD(d10(s.termine)) + (aperto ? `<span class="d2 ${gg < 0 ? 'rit' : ''}">${quandoDoc(gg)}</span>` : `<span class="d2">fatto il ${fmtD(s.termine_fatto_il)}${s.termine_fatto_da ? ' · ' + esc(s.termine_fatto_da) : ''}</span>`) : '<span class="muted">–</span>'}</td>
+        <td class="right">${btnFile(s)} ${s.file_percorso ? '' : `<button class="btn sm" onclick="UI.docCarica('${s.id}')">Allega file</button>`} ${aperto ? `<button class="btn sm primary" onclick="UI.docTermineFatto('${s.id}')">Fatto</button>` : s.termine ? `<button class="btn sm ghost" onclick="UI.docTermineRiapri('${s.id}')">riapri</button>` : ''} <button class="btn sm" onclick="UI.docEvento('${s.id}')">Modifica</button>${puoElim() ? ` <button class="btn sm danger" onclick="UI.chiediEliminaEvento('${s.id}')">elimina</button>` : ''}</td></tr>`; }).join('')}</table></div>` : '<div class="muted">Nessun documento registrato. Quando arriva una PEC o una lettera dalla banca, aggiungila qui con la data e, se c\'è, il termine entro cui rispondere: comparirà in «Oggi».</div>'}</div>`;
+  } else {
+    const prossima = t => { const s = el.filter(x => x.tipo_id === t.id && x.aperta).sort((a, b) => a.scad.localeCompare(b.scad))[0]; return s ? `${fmtD(s.scad)}<span class="d2">${esc(s.periodo_etichetta || '')}</span>` : '<span class="muted">–</span>'; };
+    const gruppo = cat => { const L = D.tipi.filter(t => t.categoria === cat); return L.length ? `<tr class="grp"><td colspan="6">${DOC_CAT[cat]}</td></tr>` + L.map(t => `<tr class="${t.attivo ? '' : 'muted'}"><td>${esc(t.nome)}${t.attivo ? '' : ' <span class="pill plain">sospeso</span>'}${t.nota ? `<span class="d2">${esc(t.nota)}</span>` : ''}</td><td>${docRegola(t)}</td><td>${esc(t.responsabile || '')}</td><td class="small">${esc(t.dove_si_scarica || '')}</td><td class="nowrap">${t.natura === 'evento' ? '<span class="muted">a evento</span>' : prossima(t)}</td>
+      <td class="right"><button class="btn sm" onclick="UI.docTipo('${esc(t.id)}')">Modifica</button> <button class="btn sm ghost" onclick="UI.docTipoToggle('${esc(t.id)}')">${t.attivo ? 'Sospendi' : 'Riattiva'}</button>${puoElim() ? ` <button class="btn sm danger" onclick="UI.chiediEliminaTipo('${esc(t.id)}')">elimina</button>` : ''}</td></tr>`).join('') : ''; };
+    corpo = `<div class="card"><div class="head" style="margin-bottom:8px"><h3 style="margin:0">Documenti da tenere sotto controllo</h3><button class="btn primary" onclick="UI.docTipo()">Nuovo documento</button></div>
+      <div class="scroll"><table class="resp"><tr><th>Documento</th><th>Quando</th><th>Chi</th><th>Dove si scarica</th><th>Prossima scadenza</th><th></th></tr>${Object.keys(DOC_CAT).map(gruppo).join('')}</table></div>
+      <div class="small muted" style="margin-top:8px">Le scadenze si creano da sole, una per periodo (fino a 90 giorni in avanti). «Sospendi» ferma le nuove scadenze e gli avvisi di quel documento. Se cambi la regola, le scadenze future non ancora toccate vengono ricalcolate.</div></div>`;
+  }
+  return `<div class="head"><h2>Documenti di controllo</h2><span class="small muted">per tenere sotto controllo che cosa vedono le banche di Magikal · ${link('come ci vedono le banche', 'banche', 'cr')}</span></div>
+  <div class="memo"><b>Promemoria interno.</b> Questi documenti e i dati della Centrale Rischi non cambiano saldi, liquidità, PFN né scadenziario.</div>
+  <div class="tabs">${tabs.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" onclick="UI.docTab('${k}')">${l}</button>`).join('')}</div>${corpo}`;
+}
+
+// ---- Finestre (modali) dei documenti ----
+const docBanche = () => [...new Set([...(S.data.anagBanche || []).map(b => nomeBanca(b.descrizione)).filter(b => b !== 'Altro' && b !== 'Cassa contanti'), ...DOC().righe.map(r => r.banca), ...DOC().ric.map(r => r.intermediario), 'Banca Veneto Centrale'])].sort();
+const campoNum = (n, v, ph, extra) => `<input name="${n}" inputmode="decimal" data-dec="2" value="${esc(decStr(v))}" ${ph ? `placeholder="${esc(ph)}"` : ''} ${extra || ''}>`;
+function modalDoc(M) {
+  const D = DOC();
+  if (M.type === 'doc_up') {
+    const s = docElenco().find(x => x.id === M.id); if (!s) return '<h2>Scadenza non trovata</h2>';
+    const sost = !!s.file_percorso;
+    return `<h2>${sost ? 'Sostituisci il file' : s.t.natura === 'evento' ? 'Allega il file' : 'Carica il documento'}</h2>
+    <p class="small muted" style="margin-top:0"><b>${esc(docNome(s))}</b>${s.scad ? ' · entro il ' + fmtD(s.scad) : ''}${s.t.dove_si_scarica ? '<br>Dove si scarica: ' + esc(s.t.dove_si_scarica) : ''}</p>
+    ${s.t.natura === 'evento' ? '' : `<div class="memo" style="margin-bottom:10px">Il file resta collegato alla scadenza e si riapre quando serve. <b>Caricandolo la scadenza risulta fatta</b>: non serve nessun altro passaggio.${s.t.modulo === 'cr' && s.dati !== 'completo' ? ' Subito dopo si inseriscono i dati del mese.' : ''}</div>`}
+    <form onsubmit="event.preventDefault();UI.docSalvaFile(this,'${s.id}')"><div class="field"><label>File (PDF, immagine, Word, Excel, CSV, PEC .eml, ZIP · massimo 10 MB)</label><input name="file" type="file" accept="${DOC_ACCEPT}" required></div>
+    <div class="field"><label>Nota (facoltativo)</label><input name="nota" value="${esc(s.nota || '')}" placeholder="es. richiesto il 24/11 sul portale"></div>
+    <div class="row"><button class="btn primary">${sost ? 'Sostituisci' : 'Carica'}</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  }
+  if (M.type === 'doc_salta') {
+    const s = docElenco().find(x => x.id === M.id); if (!s) return '<h2>Scadenza non trovata</h2>';
+    return `<h2>Salta questa scadenza</h2><p class="small muted" style="margin-top:0"><b>${esc(docNome(s))}</b> · entro il ${fmtD(s.scad)}</p>
+    <form onsubmit="event.preventDefault();UI.docSaltaSalva(this,'${s.id}')"><div class="field"><label>Perché si salta? (resta scritto)</label><input name="motivo" required placeholder="es. richiesta unica per il periodo, già caricata"></div>
+    <div class="row"><button class="btn primary">Segna come saltato</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  }
+  if (M.type === 'doc_evento') {
+    const s = M.id ? docElenco().find(x => x.id === M.id) : null, tipiEv = D.tipi.filter(t => t.natura === 'evento' && (t.attivo || (s && s.tipo_id === t.id)));
+    const tsel = s ? s.tipo_id : (tipiEv[0] && tipiEv[0].id), tt = tipiEv.find(t => t.id === tsel) || {};
+    return `<h2>${s ? 'Modifica il documento' : 'Aggiungi un documento'}</h2><p class="small muted" style="margin-top:0">PEC, lettere, delibere o contratti di affidamento. Con il termine per rispondere il documento compare in «Oggi» finché non lo segni come fatto.</p>
+    <form onsubmit="event.preventDefault();UI.docSalvaEvento(this,'${s ? s.id : ''}')">
+    <div class="field"><label>Tipo</label><select name="tipo" onchange="UI.docEventoTipo(this)">${tipiEv.map(t => `<option value="${esc(t.id)}" data-prev="${t.giorni_preavviso || ''}" ${t.id === tsel ? 'selected' : ''}>${esc(t.nome)}</option>`).join('')}</select></div>
+    <div class="field"><label>Oggetto</label><input name="titolo" required value="${esc(s ? s.titolo || '' : '')}" placeholder="es. PEC BPER: sospensione degli affidamenti e richiesta di rientro"></div>
+    <div class="row"><div class="field"><label>Data del documento</label><input name="data_documento" type="date" value="${s ? d10(s.data_documento) || '' : OGGI}" required></div><div class="field"><label>Banca</label><input name="banca" list="dl-doc-banche" value="${esc(s ? s.banca || '' : '')}" autocomplete="off"><datalist id="dl-doc-banche">${docBanche().map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist></div></div>
+    <div class="row"><div class="field"><label>Termine per rispondere (facoltativo)</label><input name="termine" type="date" value="${s ? d10(s.termine) || '' : ''}"></div>
+    <div class="field rev" style="${tt.giorni_preavviso ? '' : 'display:none'}"><label>Data di revisione (promemoria <span class="prev">${tt.giorni_preavviso || ''}</span> giorni prima)</label><input name="revisione" type="date" value="${s ? d10(s.data_revisione) || '' : ''}"></div></div>
+    <div class="field"><label>Nota (facoltativo)</label><input name="nota" value="${esc(s ? s.nota || '' : '')}"></div>
+    <div class="field"><label>${s && s.file_percorso ? 'Sostituisci il file (facoltativo)' : 'File (facoltativo, massimo 10 MB)'}</label><input name="file" type="file" accept="${DOC_ACCEPT}"></div>
+    <div class="row"><button class="btn primary">${s ? 'Salva le modifiche' : 'Aggiungi'}</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  }
+  if (M.type === 'doc_tipo') {
+    const t = M.id ? D.tipi.find(x => x.id === M.id) : null, ev = t ? t.natura === 'evento' : false, v = (k, d) => t && t[k] != null ? t[k] : d;
+    const sel = (opts, cur) => Object.entries(opts).map(([k, l]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    const persone = ['Andrea', 'Miriam', 'Commercialista', ...new Set(D.tipi.map(x => x.responsabile).filter(Boolean))].filter((x, i, a) => a.indexOf(x) === i);
+    return `<h2>${t ? 'Modifica il documento' : 'Nuovo documento da tenere sotto controllo'}</h2>
+    <form onsubmit="event.preventDefault();UI.docTipoSalva(this,'${t ? esc(t.id) : ''}')">
+    <div class="row"><div class="field" style="flex:2 1 260px"><label>Nome</label><input name="nome" required value="${esc(v('nome', ''))}" placeholder="es. Visura camerale"></div><div class="field"><label>Gruppo</label><select name="categoria">${sel(DOC_CAT, v('categoria', 'altro'))}</select></div></div>
+    <div class="row"><div class="field"><label>Natura</label><select name="natura" ${t ? 'disabled' : ''} onchange="UI.docTipoNatura(this.form)"><option value="ricorrente" ${!ev ? 'selected' : ''}>Ricorrente (a date fisse)</option><option value="evento" ${ev ? 'selected' : ''}>A evento (si aggiunge quando arriva)</option></select></div>
+      <div class="field"><label>Responsabile</label><input name="responsabile" list="dl-doc-resp" value="${esc(v('responsabile', 'Andrea'))}"><datalist id="dl-doc-resp">${persone.map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist></div></div>
+    <div class="field"><label>Dove si scarica</label><input name="dove_si_scarica" value="${esc(v('dove_si_scarica', ''))}" placeholder="es. home banking, portale, commercialista"></div>
+    <div class="ric" style="${ev ? 'display:none' : ''}"><div class="memo" style="margin-bottom:8px"><b>Quando.</b> Una scadenza per periodo. Esempi: Centrale Rischi = mensile, giorno 10, 2 mesi dopo il mese; estratto conto = trimestrale, giorno 20, 1 mese dopo il trimestre.</div>
+    <div class="row"><div class="field"><label>Frequenza</label><select name="frequenza" onchange="UI.docTipoNatura(this.form)">${sel({ mensile: 'Mensile', trimestrale: 'Trimestrale', quadrimestrale: 'Ogni 4 mesi', semestrale: 'Semestrale', annuale: 'Annuale', una_tantum: 'Una volta sola' }, v('frequenza', 'mensile'))}</select></div>
+      <div class="field"><label>Entro il giorno (31 = fine mese)</label><input name="giorno" type="number" min="1" max="31" value="${esc(v('giorno', ''))}"></div>
+      <div class="field fm"><label>Primo mese dell'anno</label><select name="mese_rif"><option value="">—</option>${MESI_IT.map((m, i) => `<option value="${i + 1}" ${Number(v('mese_rif', 0)) === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div>
+    <div class="row"><div class="field"><label>Mesi dopo la fine del periodo</label><input name="mesi_dopo" type="number" min="0" max="12" value="${esc(v('mesi_dopo', 0))}"></div>
+      <div class="field"><label>Il documento si riferisce a</label><select name="periodo_ref">${sel(DOC_REF, v('periodo_ref', 'mese'))}</select></div></div>
+    <div class="row"><div class="field"><label>Data nota di una scadenza (facoltativo)</label><input name="ancora" type="date" value="${d10(v('ancora', '')) || ''}"></div>
+      <div class="field"><label>Genera le scadenze dal</label><input name="genera_dal" type="date" value="${d10(v('genera_dal', OGGI)) || OGGI}"></div></div>
+    <div class="small muted" style="margin:-4px 0 10px">Con una data nota (es. scadenza del DURC in corso) le altre seguono la frequenza e «primo mese» e «giorno» non servono. Le scadenze prima di «genera dal» non vengono create.</div></div>
+    <div class="evt" style="${ev ? '' : 'display:none'}"><div class="field"><label>Promemoria prima della data di revisione (giorni, facoltativo)</label><input name="giorni_preavviso" type="number" min="1" max="365" value="${esc(v('giorni_preavviso', ''))}" placeholder="es. 60"></div></div>
+    <div class="field"><label>Nota</label><input name="nota" value="${esc(v('nota', ''))}"></div>
+    <div class="row"><button class="btn primary">${t ? 'Salva le modifiche' : 'Aggiungi'}</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  }
+  if (M.type === 'doc_crmese') {
+    const mesi = D.cr.map(m => d10(m.mese)); const def = (() => { const t = new Date(); t.setDate(1); t.setMonth(t.getMonth() - 2); return isoLocal(t).slice(0, 7); })();
+    return `<h2>Inserisci i dati di un mese</h2><p class="small muted" style="margin-top:0">Per ricostruire lo storico (fino a 36 mesi) o inserire un mese senza scadenza. Il modulo si apre già compilato con le righe del mese più vicino già inserito.</p>
+    <form onsubmit="event.preventDefault();UI.crNuovoMeseVai(this)"><div class="field"><label>Mese della Centrale Rischi</label><input name="mese" type="month" value="${def}" max="${OGGI.slice(0, 7)}" required></div>
+    ${mesi.length ? `<div class="small muted" style="margin-bottom:8px">Già inseriti: ${mesi.map(m => meseLabel(m)).join(', ')}.</div>` : ''}
+    <div class="row"><button class="btn primary">Apri il modulo</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+  }
+  if (M.type === 'doc_cr') return modalCR(M);
+  return '';
+}
+// ---- Centrale Rischi: modulo di inserimento ----
+const optS = (opts, cur) => opts.map(([k, l]) => `<option value="${esc(k)}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+const crRigaH = r => `<tr class="cr-r" data-id="${esc(r.id || '')}"><td><input name="banca" list="dl-cr-banche" value="${esc(r.banca || '')}" autocomplete="off"></td><td><input name="descrizione" value="${esc(r.descrizione || '')}" placeholder="es. Anticipi export"></td>
+  <td><select name="categoria" onchange="UI.crCalc()">${optS(Object.entries(CR_CAT), r.categoria || 'autoliquidante')}</select></td><td><select name="tipo">${optS(Object.entries(CR_TIPO), r.tipo || 'altro')}</select></td>
+  <td><select name="stato_rapporto">${optS(CR_STATI.map(([k]) => [k, CR_STATO_BREVE[k]]), r.stato_rapporto || 'regolare')}</select></td>
+  <td>${campoNum('accordato', r.accordato, '', 'oninput="UI.crCalc()"')}</td><td>${campoNum('accordato_operativo', r.accordato_operativo, 'uguale', 'oninput="UI.crCalc()"')}</td><td>${campoNum('utilizzato', r.utilizzato, '', 'oninput="UI.crCalc()"')}</td>
+  <td>${campoNum('saldo_medio', r.saldo_medio, 'solo a revoca', 'disabled')}</td><td>${campoNum('importo_garantito', r.importo_garantito)}</td><td class="num cr-sc"></td><td><button type="button" class="btn sm ghost" onclick="UI.crDel(this)" title="Toglie la riga">✕</button></td></tr>`;
+const crGarH = g => `<tr class="cr-g" data-id="${esc(g.id || '')}"><td><input name="banca" list="dl-cr-banche" value="${esc(g.banca || '')}" autocomplete="off"></td><td><input name="garanti" value="${esc(g.garanti || '')}" placeholder="es. Vittorio Farina, Pia Miriam Muraro"></td><td>${campoNum('valore', g.valore)}</td><td>${campoNum('importo_garantito', g.importo_garantito)}</td><td><button type="button" class="btn sm ghost" onclick="UI.crDel(this)" title="Toglie la riga">✕</button></td></tr>`;
+const crScaH = s => `<tr class="cr-s" data-id="${esc(s.id || '')}"><td><input name="banca" list="dl-cr-banche" value="${esc(s.banca || '')}" autocomplete="off"></td><td>${campoNum('importo', s.importo)}</td><td><select name="stato">${optS([['pagato', 'Pagato'], ['impagato', 'Impagato']], s.stato || 'pagato')}</select></td><td><input name="nota" value="${esc(s.nota || '')}"></td><td><button type="button" class="btn sm ghost" onclick="UI.crDel(this)" title="Toglie la riga">✕</button></td></tr>`;
+const crRicH = r => `<tr class="cr-q" data-id="${esc(r.id || '')}"><td><input name="data" type="date" value="${esc(d10(r.data) || '')}"></td><td><input name="intermediario" list="dl-cr-banche" value="${esc(r.intermediario || '')}" autocomplete="off"></td><td><input name="causale" value="${esc(r.causale || '')}" placeholder="es. richiesta di nuovo affidamento"></td><td><button type="button" class="btn sm ghost" onclick="UI.crDel(this)" title="Toglie la riga">✕</button></td></tr>`;
+// Il modulo parte dalle righe del mese precedente (banca, rapporto, categoria, tipo, accordato): restano da aggiornare utilizzato, stato e saldo medio
+function crPrecompila(ms) {
+  const D = DOC(), esist = D.cr.find(m => d10(m.mese) === ms), del = L => L.filter(x => d10(x.mese) === ms);
+  if (esist) return { esist, righe: del(D.righe), gar: del(D.gar), sca: del(D.sca), ric: del(D.ric), da: null };
+  const mesi = D.cr.map(m => d10(m.mese)).sort(), da = mesi.filter(m => m < ms).pop() || mesi.find(m => m > ms) || null, dal = L => L.filter(x => d10(x.mese) === da);
+  return { esist: null, da, sca: [], ric: [],
+    righe: da ? dal(D.righe).map(r => ({ banca: r.banca, descrizione: r.descrizione, categoria: r.categoria, tipo: r.tipo, accordato: r.accordato, accordato_operativo: r.accordato_operativo, stato_rapporto: 'regolare' })) : [],
+    gar: da ? dal(D.gar).map(g => ({ banca: g.banca, garanti: g.garanti, valore: g.valore, importo_garantito: g.importo_garantito })) : [] };
+}
+function modalCR(M) {
+  const ms = M.mese, D = DOC(), P = crPrecompila(ms), E = P.esist;
+  const scad = M.id ? D.scad.find(s => s.id === M.id) : D.scad.find(s => s.tipo_id === 'cr-bankit' && s.periodo === ms.slice(0, 7));
+  const th = (t, c) => `<th class="${c || ''}">${t}</th>`;
+  return `<h2>Centrale Rischi · ${meseLabel(ms)}</h2>
+  <p class="small muted" style="margin-top:0">${scad && scad.file_percorso ? `PDF caricato: <b>${esc(scad.file_nome || 'file')}</b> <button type="button" class="btn sm ghost" onclick="UI.docApri('${scad.id}')">Apri PDF</button><br>` : ''}Copia dal prospetto i dati del mese. ${E ? (E.completo ? 'Dati già inseriti: stai modificando.' : 'Bozza salvata: completa i dati e salva.') : P.da ? `Il modulo è compilato con le righe di ${meseLabel(P.da)}: aggiorna <b>utilizzato</b>, <b>stato</b> e <b>saldo medio</b>, e correggi ciò che è cambiato.` : 'Aggiungi i rapporti uno per uno.'}</p>
+  <div class="memo" style="margin-bottom:10px"><b>Promemoria interno.</b> Non cambia saldi, liquidità, PFN né scadenziario. Lo sconfino lo calcola Fiammetta: utilizzato − accordato operativo, se positivo.</div>
+  <form id="fcr" data-mese="${ms}" data-scad="${scad ? scad.id : ''}" onsubmit="event.preventDefault();UI.crSalva(this,true)">
+  <datalist id="dl-cr-banche">${docBanche().map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist>
+  <h3 style="margin:6px 0">Rapporti</h3>
+  <div class="scroll"><table class="cr-t cr-w"><thead><tr>${th('Banca')}${th('Rapporto')}${th('Categoria')}${th('Tipo')}${th('Stato del rapporto')}${th('Accordato', 'num')}${th('Accordato operativo', 'num')}${th('Utilizzato', 'num')}${th('Saldo medio', 'num')}${th('Importo garantito', 'num')}${th('Sconfino', 'num')}<th></th></tr></thead><tbody id="cr-righe">${P.righe.map(crRigaH).join('')}</tbody></table></div>
+  <div class="row" style="margin:6px 0"><button type="button" class="btn sm" onclick="UI.crAdd('r')">+ Aggiungi rapporto</button></div>
+  <div class="cr-tot small" id="cr-tot"></div>
+  <div class="row"><div class="field"><label>Totale accordato del prospetto (facoltativo, per controllo)</label>${campoNum('tot_accordato', E && E.tot_accordato_prospetto, '', 'oninput="UI.crCalc()"')}</div><div class="field"><label>Totale utilizzato del prospetto (facoltativo)</label>${campoNum('tot_utilizzato', E && E.tot_utilizzato_prospetto, '', 'oninput="UI.crCalc()"')}</div></div>
+  <h3 style="margin:10px 0 6px">Garanzie ricevute</h3>
+  <div class="scroll"><table class="cr-t" style="min-width:640px"><thead><tr>${th('Banca')}${th('Garanti')}${th('Valore', 'num')}${th('Importo garantito', 'num')}<th></th></tr></thead><tbody id="cr-gar">${P.gar.map(crGarH).join('')}</tbody></table></div>
+  <div class="row" style="margin:6px 0"><button type="button" class="btn sm" onclick="UI.crAdd('g')">+ Aggiungi garanzia</button></div>
+  <h3 style="margin:10px 0 6px">Crediti scaduti · sezione informativa</h3>
+  <div class="scroll"><table class="cr-t" style="min-width:640px"><thead><tr>${th('Banca')}${th('Importo', 'num')}${th('Stato')}${th('Nota')}<th></th></tr></thead><tbody id="cr-sca">${P.sca.map(crScaH).join('')}</tbody></table></div>
+  <div class="row" style="margin:6px 0"><button type="button" class="btn sm" onclick="UI.crAdd('s')">+ Aggiungi credito scaduto</button><span class="small muted">Se non ce ne sono, lascia vuoto.</span></div>
+  <h3 style="margin:10px 0 6px">Richieste di prima informazione</h3>
+  <div class="scroll"><table class="cr-t" style="min-width:640px"><thead><tr>${th('Data')}${th('Intermediario')}${th('Causale')}<th></th></tr></thead><tbody id="cr-ric">${P.ric.map(crRicH).join('')}</tbody></table></div>
+  <div class="row" style="margin:6px 0"><button type="button" class="btn sm" onclick="UI.crAdd('q')">+ Aggiungi richiesta</button></div>
+  <div class="field"><label>Nota sul mese (facoltativo)</label><input name="nota" value="${esc(E ? E.nota || '' : '')}"></div>
+  <div class="row"><button class="btn primary">Salva i dati</button><button type="button" class="btn" onclick="UI.crSalva(this.form,false)" title="Salva senza completare: i dati restano da inserire">Salva come bozza</button><button type="button" class="btn" onclick="UI.closeModal()">Annulla</button></div></form>`;
+}
+
+// ---- Centrale Rischi: calcoli ----
+// Gruppo di linee: i fidi di cassa sono i rapporti a revoca; gli anticipi sono gli autoliquidanti e l'export (anche «a scadenza», come Credem); il resto sono finanziamenti a medio-lungo
+const crGruppo = r => r.categoria === 'revoca' ? 'cassa' : (r.categoria === 'autoliquidante' || r.tipo === 'export') ? 'anticipi' : 'finanziamenti';
+const bancaCR = b => b === 'BPER Verona' ? 'BPER' : b; // la CR censisce BPER (ex Sondrio compresa) come un solo intermediario
+// Semaforo: rosso se scaduto/sconfinante oltre 90 giorni o peggio; arancione se c'è uno sconfino, un impagato, uno scaduto fino a 90 giorni o l'utilizzo supera la soglia (per una banca si guardano solo le linee rotative: un finanziamento è sempre utilizzato al 100%)
+const semCR = (o, impagati, perc) => o.grav >= 2 ? 'rosso' : (o.sconfino > 0.005 || (perc != null && perc > SOGLIA_UTILIZZO_CR) || o.grav === 1 || impagati) ? 'arancione' : 'verde';
+const semH = s => `<span class="sem ${s}"><i></i>${s}</span>`;
+function crMeseCalc(ms) {
+  const D = DOC(), n = v => Number(v) || 0, del = L => L.filter(x => d10(x.mese) === ms);
+  const righe = del(D.righe).map(r => { const acc = n(r.accordato), op = r.accordato_operativo != null ? n(r.accordato_operativo) : acc, ut = n(r.utilizzato); return { ...r, acc, op, ut, grav: CR_GRAVITA[r.stato_rapporto] || 0, gruppo: crGruppo(r), sconfino: Math.max(0, ut - op) }; });
+  const imp = del(D.sca).filter(x => x.stato === 'impagato');
+  const aggr = L => { const o = { acc: sum(L, r => r.acc), ut: sum(L, r => r.ut), sconfino: sum(L, r => r.sconfino), grav: L.reduce((m, r) => Math.max(m, r.grav), 0) }; o.perc = o.acc ? 100 * o.ut / o.acc : null; const R = L.filter(r => r.gruppo !== 'finanziamenti'), ar = sum(R, r => r.acc); o.percRev = ar ? 100 * sum(R, r => r.ut) / ar : null; return o; };
+  const bm = new Map(); righe.forEach(r => { if (!bm.has(r.banca)) bm.set(r.banca, []); bm.get(r.banca).push(r); });
+  const banche = [...bm.entries()].map(([banca, L]) => { const o = aggr(L); o.banca = banca; o.righe = L; o.imp = imp.filter(x => x.banca === banca); o.sem = semCR(o, o.imp.length > 0, o.percRev); return o; }).sort((a, b) => b.ut - a.ut);
+  const tot = aggr(righe); tot.mese = ms; tot.righe = righe; tot.banche = banche; tot.imp = imp; tot.sem = semCR(tot, imp.length > 0, tot.perc); tot.pulito = tot.sconfino <= 0.005 && tot.grav === 0 && !imp.length;
+  tot.gruppi = Object.keys(CR_GRUPPI).map(g => { const L = righe.filter(r => r.gruppo === g), o = aggr(L); o.g = g; o.n = L.length; return o; });
+  tot.gar = del(D.gar); tot.ric = del(D.ric); tot.sca = del(D.sca); tot.cr = D.cr.find(m => d10(m.mese) === ms);
+  return tot;
+}
+const crSerie = () => DOC().cr.filter(m => m.completo).map(m => d10(m.mese)).sort().map(crMeseCalc);
+// Mesi consecutivi, fino all'ultimo, senza sconfini né scaduti; il conteggio si ferma al primo mese mancante
+function crPuliti(serie) {
+  let n = 0, prev = null, lacuna = false;
+  for (let i = serie.length - 1; i >= 0; i--) { const m = serie[i]; if (prev && addMonths(m.mese, 1) !== prev) { lacuna = true; break; } if (!m.pulito) break; n++; prev = m.mese; }
+  return { n, lacuna };
+}
+// Confronto con la contabilità a fine mese: utilizzato della CR contro il saldo contabile NTS (prima nota) alla stessa data, e accordato della CR contro i fidi inseriti in Fiammetta
+async function crCaricaConfronto(ms) {
+  S._crConf = S._crConf || {}; if (S._crConf[ms] || S._crBusy === ms) return; S._crBusy = ms;
+  try { const { data, error } = await S.sb.rpc('saldi_banche_al', { d: ultimoGiornoMese(ms) }); if (error) throw error; S._crConf[ms] = { righe: data || [] }; }
+  catch (e) { console.error(e); S._crConf[ms] = { errore: e.message || String(e) }; }
+  finally { S._crBusy = null; if (S.view === 'banche' && S.bancheTab === 'cr' && !S.modal) { S._keepScroll = true; render(); } }
+}
+function crConfrontoCalc(M, cached) {
+  const D = S.data, unito = new Map((D.uniti || []).map(u => [Number(u.conto_unito), Number(u.conto_cc)]));
+  const rows = cached.righe.map(r => ({ conto: Number(r.conto), descrizione: r.descrizione || '', categoria: r.categoria, saldo: Number(r.saldo) || 0 }));
+  const F = {}, gf = b => F[b] || (F[b] = { cassaSaldo: 0, estero: 0, italia: 0, sbf: 0 });
+  rows.forEach(r => {
+    const cc = unito.get(r.conto); // conto unito al c/c (Cassa Padana, c/incassi): si somma al c/c e conta come SBF
+    if (cc != null) { const rc = rows.find(x => x.conto === cc), b = bancaCR(nomeBanca(rc ? rc.descrizione : r.descrizione)); if (b === 'Altro' || b === 'Cassa contanti') return; const f = gf(b); f.cassaSaldo += r.saldo; if (/incassi|sbf/i.test(r.descrizione)) f.sbf += Math.abs(r.saldo); return; }
+    const b = bancaCR(nomeBanca(r.descrizione)); if (b === 'Altro' || b === 'Cassa contanti') return;
+    const f = gf(b);
+    if (r.categoria === 'cc') f.cassaSaldo += r.saldo;
+    else if (r.categoria === 'anticipi') { if (/ester|export/i.test(r.descrizione)) f.estero += -r.saldo; else f.italia += -r.saldo; }
+    else if (r.categoria === 'sbf') f.sbf += Math.abs(r.saldo);
+  });
+  const C = {}, gc = b => C[b] || (C[b] = { cassa: 0, estero: 0, italia: 0, accCassa: 0, accAntic: 0, haCassa: false, haAntic: false });
+  M.righe.forEach(r => { const c = gc(bancaCR(r.banca)); if (r.gruppo === 'cassa') { c.cassa += r.ut; c.accCassa += r.acc; c.haCassa = true; } else if (r.gruppo === 'anticipi') { if (r.tipo === 'export') c.estero += r.ut; else c.italia += r.ut; c.accAntic += r.acc; c.haAntic = true; } });
+  const banche = [...new Set([...Object.keys(F), ...Object.keys(C)])].sort(), linee = [], fido = [];
+  banche.forEach(b => {
+    const f = F[b] || { cassaSaldo: 0, estero: 0, italia: 0, sbf: 0 }, c = C[b] || { cassa: 0, estero: 0, italia: 0, accCassa: 0, accAntic: 0 };
+    [['Fido di cassa · scoperto del c/c', c.cassa, Math.max(0, -f.cassaSaldo)], ['Anticipi export', c.estero, f.estero], ['Anticipi Italia e SBF', c.italia, f.italia + f.sbf]].forEach(([linea, cr, fi]) => {
+      if (Math.abs(cr) < 0.5 && Math.abs(fi) < 0.5) return; linee.push({ banca: b, linea, cr, fi, diff: fi - cr, verifica: Math.abs(fi - cr) > SOGLIA_CONF_CR }); });
+    const fidiB = l => { const v = (b === 'BPER' ? ['BPER', 'BPER Verona'] : [b]).map(x => fidoDi(x, l).accordato).filter(a => a != null).map(Number); return v.length ? sum(v) : null; };
+    const gd = GRUPPI_FIDO[b], fAnt = (gd && fidiB(gd.linea) != null) ? fidiB(gd.linea) : (() => { const v = ['anticipi_italia', 'anticipi_estero', 'sbf'].map(fidiB).filter(a => a != null); return v.length ? sum(v) : null; })();
+    if (c.haCassa) fido.push({ banca: b, linea: 'Fido di cassa', cr: c.accCassa, fi: fidiB('cassa'), cassa: true });
+    if (c.haAntic) fido.push({ banca: b, linea: 'Anticipi (tutte le linee)', cr: c.accAntic, fi: fAnt });
+  });
+  return { linee, fido };
+}
+const confrontoH = M => {
+  const k = S._crConf && S._crConf[M.mese];
+  if (!k) { crCaricaConfronto(M.mese); return '<div class="muted small">Calcolo il confronto con la contabilità…</div>'; }
+  if (k.errore) return `<div class="alert bad"><b>Non riesco a leggere i saldi contabili.</b> ${esc(k.errore)}${/saldi_banche_al/.test(k.errore) ? ' Manca la funzione dello script 14 nel database.' : ''}</div>`;
+  const { linee, fido } = crConfrontoCalc(M, k), nv = linee.filter(x => x.verifica).length, nf = fido.filter(x => x.fi == null || Math.abs(x.cr - x.fi) > 0.5).length, fine = ultimoGiornoMese(M.mese);
+  return `<h3 style="margin:0 0 6px">Utilizzato: Centrale Rischi e contabilità al ${fmtD(fine)}</h3>
+  ${linee.length ? `<div class="scroll"><table class="resp"><tr><th>Banca</th><th>Linea</th><th class="num">Centrale Rischi</th><th class="num">Fiammetta (contabile)</th><th class="num">Differenza</th><th>Esito</th></tr>${linee.map(x => `<tr><td>${esc(x.banca)}</td><td>${esc(x.linea)}</td><td class="num">${eur(x.cr)}</td><td class="num">${eur(x.fi)}</td><td class="num ${x.verifica ? 'bad' : 'muted'}">${segnato(x.diff)}</td><td>${x.verifica ? '<span class="pill warn">da verificare</span>' : '<span class="pill good">torna</span>'}</td></tr>`).join('')}</table></div>` : '<div class="muted small">Nessun utilizzo da confrontare.</div>'}
+  <div class="small muted" style="margin:6px 0 14px">Fiammetta = saldo contabile NTS al ${fmtD(fine)} (prima nota, registrazioni fino a oggi con data entro il mese). Oltre ${eur(SOGLIA_CONF_CR)} di differenza il confronto va verificato: può mancare una registrazione in NTS, oppure la data valuta o gli interessi differiscono.${nv ? ` <b>${nv} ${nv === 1 ? 'linea da verificare' : 'linee da verificare'}.</b>` : ''}</div>
+  <h3 style="margin:0 0 6px">Accordato: Centrale Rischi e fidi inseriti in Fiammetta</h3>
+  ${fido.length ? `<div class="scroll"><table class="resp"><tr><th>Banca</th><th>Linea</th><th class="num">Centrale Rischi</th><th class="num">Fiammetta</th><th>Esito</th><th></th></tr>${fido.map(x => { const uguale = x.fi != null && Math.abs(x.cr - x.fi) <= 0.5;
+    return `<tr><td>${esc(x.banca)}</td><td>${esc(x.linea)}</td><td class="num">${eur(x.cr)}</td><td class="num">${x.fi == null ? '–' : eur(x.fi)}</td><td>${uguale ? '<span class="pill good">uguale</span>' : x.fi == null ? '<span class="pill warn">non inserito</span>' : '<span class="pill warn">diverso</span>'}</td><td class="right">${!uguale && x.cassa ? `<button class="btn sm" onclick="UI.crAllineaFido('${esc(x.banca)}',${x.cr})" title="Scrive ${eur(x.cr)} come fido di cassa di ${esc(x.banca)} in Fiammetta (Banche e PFN → Scoperti)">Imposta ${eur(x.cr)} in Fiammetta</button>` : ''}</td></tr>`; }).join('')}</table></div><div class="small muted" style="margin-top:6px">L'accordato è quello della Centrale Rischi di ${meseLabel(M.mese)}. ${nf ? `<b>${nf} da allineare.</b> ` : ''}Per gli anticipi il fido di Fiammetta è la somma delle linee (per Cassa Padana il plafond comune).</div>` : '<div class="muted small">Nessun fido da confrontare.</div>'}`;
+};
+
+// ---- Scheda «Come ci vedono le banche» (Banche e PFN) ----
+function pageBancheCR() {
+  const D = DOC(), serie = crSerie(), bozze = D.cr.filter(m => !m.completo);
+  const testa = `<div class="head"><h2>Banche e posizione finanziaria</h2><span class="small muted">dalla Centrale Rischi di Banca d'Italia · dati inseriti a mano · ${link('documenti di controllo', 'documenti')}</span></div>`;
+  const bt = bancheTabsH();
+  const azioni = `<button class="btn" onclick="UI.crNuovoMese()">Inserisci un mese passato</button>`;
+  if (!serie.length) return testa + bt + `<div class="card"><h3>Come ci vedono le banche</h3><div class="muted">Nessun mese della Centrale Rischi ancora inserito. Carica il prospetto dalla pagina ${link('Documenti', 'documenti')} e compila il modulo, oppure ${azioni}.</div>${bozze.length ? `<div class="small muted" style="margin-top:8px">Bozze da completare: ${bozze.map(m => `<a href="#" class="lnk" onclick="UI.crApri('${d10(m.mese)}');return false">${meseLabel(d10(m.mese))}</a>`).join(', ')}.</div>` : ''}</div>`;
+  const ms = S.crMese && serie.some(m => m.mese === S.crMese) ? S.crMese : serie[serie.length - 1].mese, i = serie.findIndex(m => m.mese === ms), M = serie[i], prec = i > 0 ? serie[i - 1] : null, PU = crPuliti(serie.slice(0, i + 1));
+  const scad = D.scad.find(s => s.tipo_id === 'cr-bankit' && s.periodo === ms.slice(0, 7));
+  const vs = (a, b, buono) => prec ? chipV(variaz(a, b, buono, 0.5), `<span class="small muted">vs ${meseLabel(prec.mese)}</span>`) : '';
+  const stPeggio = CR_STATI.map(([k]) => k).find(k => CR_GRAVITA[k] === M.grav), clsGrav = g => g >= 2 ? 'bad' : g === 1 ? 'warn' : 'good';
+  const motivi = [
+    ...M.righe.filter(r => r.grav >= 1).sort((a, b) => b.grav - a.grav).map(r => ({ c: r.grav >= 2 ? 'bad' : 'warn', t: `<b>${esc(r.banca)}</b> · ${esc(r.descrizione || CR_CAT[r.categoria])}: ${CR_STATO_BREVE[r.stato_rapporto]} (utilizzato ${eur(r.ut)})` })),
+    ...(M.sconfino > 0.005 ? [{ c: 'warn', t: `Sconfinamenti per <b>${eur(M.sconfino)}</b>: ${M.banche.filter(b => b.sconfino > 0.005).map(b => esc(b.banca) + ' ' + eur(b.sconfino)).join(', ')}` }] : []),
+    ...(M.perc != null && M.perc > SOGLIA_UTILIZZO_CR ? [{ c: 'warn', t: `Utilizzo totale <b>${pct(M.ut, M.acc)}</b>, oltre la soglia (${SOGLIA_UTILIZZO_CR}%): restano ${eur(M.acc - M.ut)} di margine` }] : []),
+    ...M.imp.map(x => ({ c: 'bad', t: `Credito scaduto impagato in sezione informativa: <b>${esc(x.banca)}</b>${x.importo != null ? ' ' + eur(x.importo) : ''}` }))];
+  const banca = b => `<tr><td>${esc(b.banca)}${b.righe.map(r => `<span class="d2">${esc(r.descrizione || CR_CAT[r.categoria])}${r.tipo === 'export' ? ' (export)' : ''} · ${eur(r.ut)} su ${eur(r.acc)}${r.grav ? ` · <span class="${r.grav >= 2 ? 'bad' : 'warn'}">${CR_STATO_BREVE[r.stato_rapporto]}</span>` : ''}</span>`).join('')}</td><td class="num">${eur(b.acc)}</td><td class="num">${eur(b.ut)}</td>
+    <td class="num ${b.percRev > SOGLIA_UTILIZZO_CR ? 'warn' : ''}">${pct(b.ut, b.acc)}</td><td class="num ${b.sconfino > 0.005 ? 'bad' : 'muted'}">${b.sconfino > 0.005 ? eur(b.sconfino) : '–'}</td><td><span class="pill nowrap ${clsGrav(b.grav)}">${CR_STATO_BREVE[CR_STATI.map(([k]) => k).find(k => CR_GRAVITA[k] === b.grav)]}</span></td>
+    <td class="num">${prec && prec.banche.find(x => x.banca === b.banca) ? segnato(b.ut - prec.banche.find(x => x.banca === b.banca).ut) : '<span class="muted">–</span>'}</td><td>${semH(b.sem)}</td></tr>`;
+  const N = S.crN || 12, ultimi = serie.slice(-N).reverse(), storia = {};
+  serie.slice(-N).forEach(m => m.banche.forEach(b => { const x = storia[b.banca] || (storia[b.banca] = { banca: b.banca, mesi: 0, sconf: 0, max: 0, maxMese: null, scaduto: 0 }); x.mesi++; if (b.sconfino > 0.005) x.sconf++; if (b.sconfino > x.max) { x.max = b.sconfino; x.maxMese = m.mese; } if (b.grav >= 2) x.scaduto++; }));
+  const lacune = (() => { let n = 0; for (let k = 1; k < serie.length; k++) if (addMonths(serie[k - 1].mese, 1) !== serie[k].mese) n++; return n; })();
+  return testa + bt + `<div class="stack">
+  <div class="card"><div class="row" style="align-items:flex-end;gap:10px"><div class="field" style="max-width:260px;margin:0"><label>Mese della Centrale Rischi</label><select onchange="UI.crMese(this.value)">${serie.slice().reverse().map(m => `<option value="${m.mese}" ${m.mese === ms ? 'selected' : ''}>${meseLabel(m.mese)}</option>`).join('')}</select></div>
+    <div style="padding-bottom:2px">${semH(M.sem)}</div><span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">${scad && scad.file_percorso ? `<button class="btn" onclick="UI.docApri('${scad.id}')">Apri il PDF</button>` : scad ? `<button class="btn" onclick="UI.docCarica('${scad.id}')">Carica il PDF</button>` : ''}<button class="btn" onclick="UI.crApri('${ms}')">Modifica i dati del mese</button>${azioni}</span></div>
+    ${motivi.length ? `<div class="alert ${M.sem === 'rosso' ? 'bad' : ''}" style="margin-top:10px"><b>${M.sem === 'rosso' ? 'Rosso' : M.sem === 'arancione' ? 'Arancione' : 'Verde'} · perché</b><ul class="dl">${motivi.map(m => `<li class="${m.c}">${m.t}</li>`).join('')}</ul></div>` : `<div class="alert good" style="margin-top:10px"><b>Verde.</b> Nessuno sconfino, nessun rapporto scaduto, utilizzo totale entro il ${SOGLIA_UTILIZZO_CR}%.</div>`}
+    ${bozze.length ? `<div class="small muted" style="margin-top:6px">Bozze da completare: ${bozze.map(m => `<a href="#" class="lnk" onclick="UI.crApri('${d10(m.mese)}');return false">${meseLabel(d10(m.mese))}</a>`).join(', ')}.</div>` : ''}
+    <div class="row6" style="margin-top:12px">${kpiBox('Accordato', eur(M.acc), vs(M.acc, prec && prec.acc, true))}${kpiBox('Utilizzato', eur(M.ut), vs(M.ut, prec && prec.ut, false))}${kpiBox('Utilizzo', pct(M.ut, M.acc), prec ? vs(M.perc, prec.perc, false) : '', M.perc > SOGLIA_UTILIZZO_CR ? 'warn' : '')}${kpiBox('Sconfinamenti', eur(M.sconfino), vs(M.sconfino, prec && prec.sconfino, false), M.sconfino > 0.005 ? 'bad' : 'good')}${kpiBox('Stato peggiore', CR_STATO_BREVE[stPeggio], '', clsGrav(M.grav))}${kpiBox('Mesi puliti', String(PU.n), PU.n ? `consecutivi, fino a ${meseLabel(ms)}${PU.lacuna ? ' · si conta fino al primo mese mancante' : ''}` : (M.pulito ? '' : 'nel mese ci sono sconfini, scaduti o stati non regolari'), PU.n >= 3 ? 'good' : '')}</div></div>
+  <div class="card"><h3>Per banca · ${meseLabel(ms)}</h3><div class="scroll"><table class="resp"><tr><th>Banca</th><th class="num">Accordato</th><th class="num">Utilizzato</th><th class="num">Utilizzo</th><th class="num">Sconfino</th><th>Stato peggiore</th><th class="num">Utilizzato vs mese prec.</th><th>Semaforo</th></tr>${M.banche.map(banca).join('')}
+    <tr class="tot"><td>Totale</td><td class="num">${eur(M.acc)}</td><td class="num">${eur(M.ut)}</td><td class="num">${pct(M.ut, M.acc)}</td><td class="num">${M.sconfino > 0.005 ? eur(M.sconfino) : '–'}</td><td><span class="pill nowrap ${clsGrav(M.grav)}">${CR_STATO_BREVE[stPeggio]}</span></td><td class="num">${prec ? segnato(M.ut - prec.ut) : '–'}</td><td>${semH(M.sem)}</td></tr></table></div>
+    <div class="small muted" style="margin-top:6px">Sconfino = utilizzato − accordato operativo, se positivo, riga per riga. Utilizzo = utilizzato ÷ accordato. Il semaforo di una banca guarda l'utilizzo delle sole linee rotative (anticipi e fidi di cassa), quello del totale tutte le linee.${M.cr && M.cr.tot_accordato_prospetto != null && Math.abs(Number(M.cr.tot_accordato_prospetto) - M.acc) > 0.5 ? ` <b class="warn">Il totale accordato del prospetto (${eur2(M.cr.tot_accordato_prospetto)}) differisce dalla somma delle righe (${eur2(M.acc)}) di ${eur2(Number(M.cr.tot_accordato_prospetto) - M.acc)}: manca una riga di poco conto o c'è un'imprecisione. Verifica nel modulo.</b>` : ''}${M.cr && M.cr.tot_utilizzato_prospetto != null && Math.abs(Number(M.cr.tot_utilizzato_prospetto) - M.ut) > 0.5 ? ` <b class="warn">Il totale utilizzato del prospetto (${eur2(M.cr.tot_utilizzato_prospetto)}) differisce dalla somma delle righe (${eur2(M.ut)}).</b>` : ''}</div></div>
+  <div class="row2">
+    <div class="card"><h3>Per tipo di linea</h3><table class="resp"><tr><th>Linea</th><th class="num">Accordato</th><th class="num">Utilizzato</th><th class="num">Utilizzo</th></tr>${M.gruppi.filter(g => g.n).map(g => `<tr><td>${CR_GRUPPI[g.g]}<span class="d2">${g.n} ${g.n === 1 ? 'rapporto' : 'rapporti'}</span></td><td class="num">${eur(g.acc)}</td><td class="num">${eur(g.ut)}</td><td class="num">${g.g === 'finanziamenti' ? '–' : pct(g.ut, g.acc)}</td></tr>`).join('')}</table>
+      <div class="small muted" style="margin-top:6px">Anticipi = autoliquidanti ed export (anche «a scadenza»). Fidi di cassa = rapporti a revoca.</div></div>
+    <div class="card"><h3>Garanzie e richieste</h3>${M.gar.length ? `<table class="resp"><tr><th>Banca</th><th>Garanti</th><th class="num">Valore</th><th class="num">Importo garantito</th></tr>${M.gar.map(g => `<tr><td>${esc(g.banca)}</td><td class="small">${esc(g.garanti || '')}</td><td class="num">${g.valore != null ? eur(g.valore) : '–'}</td><td class="num">${g.importo_garantito != null ? eur(g.importo_garantito) : '–'}</td></tr>`).join('')}<tr class="tot"><td colspan="2">Fideiussioni e garanzie ricevute</td><td class="num">${eur(sum(M.gar, g => g.valore))}</td><td class="num">${M.gar.some(g => g.importo_garantito != null) ? eur(sum(M.gar, g => g.importo_garantito)) : '–'}</td></tr></table>` : '<div class="muted small">Nessuna garanzia inserita.</div>'}
+      <h4 style="margin:12px 0 4px;font-size:13px">Richieste di prima informazione</h4>${M.ric.length ? `<ul class="list">${M.ric.map(r => `<li><span>${esc(r.intermediario)}${r.causale ? ` <span class="small muted">· ${esc(r.causale)}</span>` : ''}</span><b>${fmtD(d10(r.data))}</b></li>`).join('')}</ul>` : '<div class="muted small">Nessuna richiesta.</div>'}
+      <h4 style="margin:12px 0 4px;font-size:13px">Crediti scaduti · sezione informativa</h4>${M.sca.length ? `<ul class="list">${M.sca.map(x => `<li><span>${esc(x.banca)}${x.nota ? ` <span class="small muted">· ${esc(x.nota)}</span>` : ''}</span><b class="${x.stato === 'impagato' ? 'bad' : ''}">${x.importo != null ? eur(x.importo) + ' · ' : ''}${x.stato}</b></li>`).join('')}</ul>` : '<div class="muted small">Nessuno indicato.</div>'}${M.cr && M.cr.nota ? `<div class="small muted" style="margin-top:8px">${esc(M.cr.nota)}</div>` : ''}</div></div>
+  <div class="card"><h3>Confronto con Fiammetta a fine mese</h3>${confrontoH(M)}</div>
+  <div class="card"><div class="head" style="margin-bottom:8px"><h3 style="margin:0">Storico</h3><select class="btn sm" onchange="UI.crN(this.value)">${[12, 24, 36].map(n => `<option value="${n}" ${N === n ? 'selected' : ''}>ultimi ${n} mesi</option>`).join('')}</select></div>
+    <div class="small muted" style="margin-bottom:8px">Mesi inseriti: <b>${serie.length}</b> (da ${meseLabel(serie[0].mese)} a ${meseLabel(serie[serie.length - 1].mese)})${lacune ? ` · <span class="warn">ci sono ${lacune} ${lacune === 1 ? 'salto' : 'salti'} tra i mesi</span>` : ''}. ${serie.length < N ? `Lo storico si completa con «Inserisci un mese passato» (richiedi la CR a 36 mesi).` : ''}</div>
+    <div class="scroll"><table class="resp"><tr><th>Mese</th><th class="num">Accordato</th><th class="num">Utilizzato</th><th class="num">Utilizzo</th><th class="num">Sconfino</th><th>Stato peggiore</th><th>Semaforo</th></tr>${ultimi.map(m => `<tr class="clic${m.mese === ms ? ' on' : ''}" onclick="UI.crMese('${m.mese}')"><td>${meseLabel(m.mese)}</td><td class="num">${eur(m.acc)}</td><td class="num">${eur(m.ut)}</td><td class="num">${pct(m.ut, m.acc)}</td><td class="num ${m.sconfino > 0.005 ? 'bad' : 'muted'}">${m.sconfino > 0.005 ? eur(m.sconfino) : '–'}</td><td><span class="pill nowrap ${clsGrav(m.grav)}">${CR_STATO_BREVE[CR_STATI.map(([k]) => k).find(k => CR_GRAVITA[k] === m.grav)]}</span></td><td>${semH(m.sem)}</td></tr>`).join('')}</table></div>
+    <h4 style="margin:14px 0 4px;font-size:13px">Per banca, negli ultimi ${Math.min(N, serie.length)} mesi inseriti</h4>
+    <div class="scroll"><table class="resp"><tr><th>Banca</th><th class="num">Mesi con sconfino</th><th class="num">Sconfino massimo</th><th class="num">Mesi con scaduto oltre 90 giorni</th></tr>${Object.values(storia).sort((a, b) => b.sconf - a.sconf || a.banca.localeCompare(b.banca)).map(x => `<tr><td>${esc(x.banca)}</td><td class="num ${x.sconf ? 'warn' : ''}">${x.sconf} su ${x.mesi}</td><td class="num">${x.max > 0.005 ? eur(x.max) + `<span class="d2">${meseLabel(x.maxMese)}</span>` : '–'}</td><td class="num ${x.scaduto ? 'bad' : ''}">${x.scaduto} su ${x.mesi}</td></tr>`).join('')}</table></div></div>
+  </div>`;
+}
+const bancheTabsH = () => `<div class="tabs"><button class="${S.bancheTab === 'cr' ? '' : 'on'}" onclick="UI.bancheTab('pos')">Posizione finanziaria</button><button class="${S.bancheTab === 'cr' ? 'on' : ''}" onclick="UI.bancheTab('cr')">Come ci vedono le banche</button></div>`;
+function pageBanche() {
+  if (!DOC().ok) return pageBancheBase();
+  if (S.bancheTab === 'cr') return pageBancheCR();
+  return pageBancheBase().replace('<div class="stack">', bancheTabsH() + '<div class="stack">');
+}
+// ---- Azioni dei documenti di controllo ----
+function docControllaFile(f) {
+  if (!DOC_EXT.test(f.name)) throw new Error('formato non ammesso: usa PDF, immagine, Word, Excel, CSV, PEC (.eml) o ZIP');
+  if (f.size > 10 * 1024 * 1024) throw new Error('il file supera i 10 MB');
+}
+const docPercorso = (s, f) => 'controllo/' + s.tipo_id + '/' + s.periodo + '/' + new Date().toISOString().replace(/\D/g, '').slice(0, 14) + '-' + f.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80);
+const ora = () => new Date().toISOString();
+async function docCaricaFile(f, s) {
+  docControllaFile(f); const percorso = docPercorso(s, f);
+  const up = await S.sb.storage.from('documenti').upload(percorso, f, { contentType: f.type || 'application/octet-stream', upsert: false }); if (up.error) throw up.error;
+  return { file_nome: f.name, file_percorso: percorso, file_tipo: f.type || null, file_dimensione: f.size, caricato_da: chi(), caricato_il: ora() };
+}
+const togliFile = async p => { if (p) { try { await S.sb.storage.from('documenti').remove([p]); } catch (e) { console.warn(e); } } };
+Object.assign(UI, {
+  bancheTab(t) { S.bancheTab = t === 'cr' ? 'cr' : 'pos'; S.dett = null; S._keepScroll = false; render(); },
+  crMese(m) { S.crMese = m; S._keepScroll = true; render(); },
+  crN(n) { S.crN = Number(n) || 12; S._keepScroll = true; render(); },
+  docTab(t) { S.docTab = t; S._keepScroll = false; render(); },
+  docFiltro(v) { S.docFiltro = v; S._keepScroll = true; render(); },
+  docCarica(id) { S.modal = { type: 'doc_up', id }; render(); },
+  docSalta(id) { S.modal = { type: 'doc_salta', id }; render(); },
+  async docApri(id) {
+    const s = DOC().scad.find(x => x.id === id); if (!s || !s.file_percorso) return toast('Nessun file collegato');
+    const w = window.open('', '_blank');
+    try { const r = await S.sb.storage.from('documenti').createSignedUrl(s.file_percorso, 300); if (r.error) throw r.error; if (w) w.location = r.data.signedUrl; else location.href = r.data.signedUrl; }
+    catch (e) { if (w) w.close(); console.error(e); toast('Non riesco ad aprire il file: ' + (e.message || e), 6000); }
+  },
+  // Il caricamento chiude la scadenza: nessun pulsante di conferma. Per la Centrale Rischi restano da inserire i dati del mese (promemoria, non ritardo).
+  async docSalvaFile(form, id) {
+    await guard(async () => {
+      const s = docElenco().find(x => x.id === id); if (!s) throw new Error('scadenza non trovata');
+      const f = form.file.files[0]; if (!f) throw new Error('scegli il file');
+      const campi = await docCaricaFile(f, s), cr = s.t.modulo === 'cr', ms = /^\d{4}-\d{2}$/.test(s.periodo) ? s.periodo + '-01' : null;
+      const completo = cr && (s.dati === 'completo' || (ms && DOC().cr.some(m => d10(m.mese) === ms && m.completo)));
+      const upd = { ...campi, aggiornato_da: chi(), aggiornato_il: ora() }, nota = form.nota.value.trim();
+      if (s.t.natura !== 'evento') { upd.stato = 'caricato'; upd.motivo = null; upd.dati = cr ? (completo ? 'completo' : 'da_inserire') : 'nessuno'; }
+      if (nota || s.nota) upd.nota = nota || null;
+      const { error } = await S.sb.from('doc_scadenze').update(upd).eq('id', id);
+      if (error) { await togliFile(campi.file_percorso); throw error; }
+      if (s.file_percorso && s.file_percorso !== campi.file_percorso) await togliFile(s.file_percorso);
+      await reloadDoc(); S._keepScroll = true;
+      S.modal = cr && ms && !completo ? { type: 'doc_cr', id, mese: ms, wide: true } : null;
+      render();
+    }, 'File caricato: la scadenza è chiusa');
+  },
+  async docSaltaSalva(form, id) {
+    await guard(async () => {
+      const motivo = form.motivo.value.trim(); if (!motivo) throw new Error('scrivi il motivo');
+      const { error } = await S.sb.from('doc_scadenze').update({ stato: 'saltato', motivo, aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', id); if (error) throw error;
+      S.modal = null; await reloadDoc(); S._keepScroll = true; render();
+    }, 'Scadenza saltata, con il motivo');
+  },
+  async docRiapri(id) {
+    await guard(async () => { const { error } = await S.sb.from('doc_scadenze').update({ stato: 'da_caricare', motivo: null, aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', id); if (error) throw error; await reloadDoc(); S._keepScroll = true; render(); }, 'Scadenza riaperta');
+  },
+  // documenti evento (PEC, lettere, delibere)
+  docEvento(id) { S.modal = { type: 'doc_evento', id: id || null }; render(); },
+  docEventoTipo(sel) {
+    const o = sel.options[sel.selectedIndex], p = o && o.dataset.prev, f = sel.form, r = f.querySelector('.rev');
+    if (r) { r.style.display = p ? '' : 'none'; const s = r.querySelector('.prev'); if (s) s.textContent = p || ''; }
+  },
+  async docSalvaEvento(form, id) {
+    await guard(async () => {
+      const D = DOC(), tipo = D.tipi.find(t => t.id === form.tipo.value); if (!tipo) throw new Error('scegli il tipo');
+      const titolo = form.titolo.value.trim(); if (!titolo) throw new Error("scrivi l'oggetto del documento");
+      const dd = form.data_documento.value; if (!dd) throw new Error('manca la data del documento');
+      const rev = form.revisione && form.revisione.value || null; let termine = form.termine.value || null;
+      if (rev && tipo.giorni_preavviso && !termine) termine = addDays(rev, -tipo.giorni_preavviso);
+      const rec = { tipo_id: tipo.id, titolo, banca: form.banca.value.trim() || null, data_documento: dd, data_revisione: rev, termine, nota: form.nota.value.trim() || null, aggiornato_da: chi(), aggiornato_il: ora() };
+      const f = form.file.files[0], vecchio = id ? D.scad.find(x => x.id === id) : null, base = { tipo_id: tipo.id, periodo: vecchio ? vecchio.periodo : 'ev-' + nuovoId() };
+      let campi = null; if (f) campi = await docCaricaFile(f, base);
+      try {
+        if (id) {
+          if (vecchio && d10(vecchio.termine) !== termine) { rec.termine_fatto_il = null; rec.termine_fatto_da = null; }
+          const { error } = await S.sb.from('doc_scadenze').update({ ...rec, ...(campi || {}) }).eq('id', id); if (error) throw error;
+          if (campi && vecchio && vecchio.file_percorso) await togliFile(vecchio.file_percorso);
+        } else {
+          const { error } = await S.sb.from('doc_scadenze').insert({ ...rec, ...(campi || {}), periodo: base.periodo, stato: 'caricato', dati: 'nessuno', creato_da: chi() }); if (error) throw error;
+        }
+      } catch (e) { if (campi) await togliFile(campi.file_percorso); throw e; }
+      S.docTab = 'eventi'; S.modal = null; await reloadDoc(); S._keepScroll = false; render();
+    }, id ? 'Documento aggiornato' : 'Documento aggiunto' + ' · se ha un termine compare in «Oggi»');
+  },
+  async docTermineFatto(id) {
+    await guard(async () => { const { error } = await S.sb.from('doc_scadenze').update({ termine_fatto_il: ora(), termine_fatto_da: chi(), aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', id); if (error) throw error; await reloadDoc(); S._keepScroll = true; render(); }, 'Termine segnato come rispettato');
+  },
+  async docTermineRiapri(id) {
+    await guard(async () => { const { error } = await S.sb.from('doc_scadenze').update({ termine_fatto_il: null, termine_fatto_da: null, aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', id); if (error) throw error; await reloadDoc(); S._keepScroll = true; render(); }, 'Termine riaperto');
+  },
+  chiediEliminaEvento(id) {
+    if (!puoElim()) return UI.nonAutorizzato();
+    const s = docElenco().find(x => x.id === id); if (!s) return;
+    UI.chiedi({ titolo: 'Eliminare questo documento?', bottone: 'Sì, elimina', azione: 'eliminaEvento', arg: id, avviso: s.file_percorso ? "Si elimina anche il file collegato. L'operazione non si può annullare." : undefined,
+      dettaglio: `<b>${esc(docNome(s))}</b><div class="small muted">${esc(s.t.nome)}${s.banca ? ' · ' + esc(s.banca) : ''} · del ${fmtD(d10(s.data_documento))}${s.termine ? ' · termine ' + fmtD(d10(s.termine)) : ''}</div>` });
+  },
+  async eliminaEvento(id) {
+    if (!puoElim()) return UI.nonAutorizzato();
+    await guard(async () => {
+      const s = DOC().scad.find(x => x.id === id); if (!s) return;
+      const { data, error } = await S.sb.from('doc_scadenze').delete().eq('id', id).select(); if (error) throw error;
+      if (!data || !data.length) throw new Error('non eliminato: non hai il permesso, oppure non esiste più');
+      await togliFile(s.file_percorso); await reloadDoc(); S._keepScroll = true; render();
+    }, 'Documento eliminato');
+  },
+  // elenco dei documenti (tipi)
+  docTipo(id) { S.modal = { type: 'doc_tipo', id: id || null }; render(); },
+  docTipoNatura(f) {
+    const ev = f.natura.value === 'evento', una = f.frequenza && f.frequenza.value === 'una_tantum', set = (c, on) => { const e = f.querySelector(c); if (e) e.style.display = on ? '' : 'none'; };
+    set('.ric', !ev); set('.evt', ev); set('.fm', !ev && f.frequenza.value !== 'mensile' && !una);
+  },
+  async docTipoSalva(form, id) {
+    await guard(async () => {
+      const D = DOC(), vecchio = id ? D.tipi.find(t => t.id === id) : null, ev = vecchio ? vecchio.natura === 'evento' : form.natura.value === 'evento';
+      const nome = form.nome.value.trim(); if (!nome) throw new Error('scrivi il nome del documento');
+      const iv = k => { const t = form[k] && form[k].value.trim(); return t === '' || t == null ? null : Number(t); };
+      const rec = { nome, categoria: form.categoria.value, responsabile: form.responsabile.value.trim() || 'Andrea', dove_si_scarica: form.dove_si_scarica.value.trim() || null, nota: form.nota.value.trim() || null, aggiornato_da: chi(), aggiornato_il: ora() };
+      if (ev) { rec.giorni_preavviso = iv('giorni_preavviso'); if (rec.giorni_preavviso != null && (rec.giorni_preavviso < 1 || rec.giorni_preavviso > 365)) throw new Error('il preavviso va da 1 a 365 giorni'); }
+      else {
+        rec.frequenza = form.frequenza.value; rec.giorno = iv('giorno'); rec.mese_rif = iv('mese_rif'); rec.mesi_dopo = iv('mesi_dopo') || 0; rec.periodo_ref = form.periodo_ref.value; rec.ancora = form.ancora.value || null; rec.genera_dal = form.genera_dal.value || OGGI;
+        if (rec.giorno != null && (rec.giorno < 1 || rec.giorno > 31)) throw new Error('il giorno va da 1 a 31');
+        if (rec.frequenza === 'mensile') rec.mese_rif = rec.mese_rif || 1;
+        if (rec.frequenza !== 'una_tantum' && !rec.ancora && (rec.giorno == null || rec.mese_rif == null)) throw new Error('indica il giorno e il primo mese, oppure una data nota di scadenza');
+      }
+      let tid = id;
+      if (!id) {
+        const base = nome.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'documento'; tid = (ev ? 'ev-' : '') + base;
+        for (let n = 2; D.tipi.some(t => t.id === tid); n++) tid = (ev ? 'ev-' : '') + base + '-' + n;
+        const r = { ...rec, id: tid, natura: ev ? 'evento' : 'ricorrente', creato_da: chi(), ordine: 90 + D.tipi.length }; if (ev) r.frequenza = 'evento';
+        const { error } = await S.sb.from('doc_tipi').insert(r); if (error) throw error;
+      } else {
+        // regola cambiata: le scadenze future non ancora toccate si ricalcolano
+        const cambiata = vecchio && !ev && ['frequenza', 'giorno', 'mese_rif', 'mesi_dopo', 'periodo_ref', 'ancora', 'genera_dal'].some(k => String(d10(vecchio[k]) ?? vecchio[k] ?? '') !== String(rec[k] ?? ''));
+        const { error } = await S.sb.from('doc_tipi').update(rec).eq('id', id); if (error) throw error;
+        if (cambiata) { const r = await S.sb.from('doc_scadenze').delete().eq('tipo_id', id).eq('stato', 'da_caricare').is('file_percorso', null).is('nota', null).gte('scadenza', OGGI).select(); if (r.error) toast('Le scadenze già create non si sono ricalcolate: ' + r.error.message, 6000); }
+      }
+      if (!ev) { const g = await S.sb.rpc('doc_genera', { orizzonte: 90 }); if (g.error) throw g.error; }
+      S.modal = null; await reloadDoc(); S._keepScroll = true; render();
+    }, id ? 'Documento aggiornato' : 'Documento aggiunto all\'elenco');
+  },
+  async docTipoToggle(id) {
+    await guard(async () => {
+      const t = DOC().tipi.find(x => x.id === id); if (!t) return;
+      const { error } = await S.sb.from('doc_tipi').update({ attivo: !t.attivo, aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', id); if (error) throw error;
+      if (!t.attivo && t.natura === 'ricorrente') await S.sb.rpc('doc_genera', { orizzonte: 90 });
+      await reloadDoc(); S._keepScroll = true; render();
+    }, 'Fatto');
+  },
+  chiediEliminaTipo(id) {
+    if (!puoElim()) return UI.nonAutorizzato();
+    const t = DOC().tipi.find(x => x.id === id); if (!t) return; const n = DOC().scad.filter(s => s.tipo_id === id).length;
+    UI.chiedi({ titolo: 'Eliminare questo documento dall\'elenco?', bottone: 'Sì, elimina', azione: 'eliminaTipo', arg: id,
+      avviso: n ? `Ha ${n} ${n === 1 ? 'scadenza' : 'scadenze'} registrate: non si può eliminare. Usa «Sospendi» per fermare le nuove scadenze.` : "L'operazione non si può annullare.",
+      dettaglio: `<b>${esc(t.nome)}</b><div class="small muted">${docRegola(t)}</div>` });
+  },
+  async eliminaTipo(id) {
+    if (!puoElim()) return UI.nonAutorizzato();
+    await guard(async () => {
+      if (DOC().scad.some(s => s.tipo_id === id)) throw new Error('ha scadenze registrate: usa «Sospendi»');
+      const { data, error } = await S.sb.from('doc_tipi').delete().eq('id', id).select(); if (error) throw error;
+      if (!data || !data.length) throw new Error('non eliminato: non hai il permesso, oppure non esiste più');
+      await reloadDoc(); S._keepScroll = true; render();
+    }, 'Documento tolto dall\'elenco');
+  },
+  // Centrale Rischi
+  crApri(ms, scadId) { S.modal = { type: 'doc_cr', id: scadId || null, mese: ms, wide: true }; render(); },
+  crNuovoMese() { S.modal = { type: 'doc_crmese' }; render(); },
+  crNuovoMeseVai(f) { const m = f.mese.value; if (!/^\d{4}-\d{2}$/.test(m)) return toast('Scegli il mese'); UI.crApri(m + '-01'); },
+  crAdd(k) {
+    const m = { r: ['cr-righe', crRigaH], g: ['cr-gar', crGarH], s: ['cr-sca', crScaH], q: ['cr-ric', crRicH] }[k], t = document.getElementById(m[0]); if (!t) return;
+    const ult = k === 'r' ? [...t.querySelectorAll('.cr-r')].pop() : null, base = ult ? { banca: ult.querySelector('[name=banca]').value } : {};
+    t.insertAdjacentHTML('beforeend', m[1](base)); const r = t.lastElementChild; const i = r && r.querySelector('input'); if (i) i.focus(); UI.crCalc();
+  },
+  crDel(b) { const tr = b.closest('tr'); if (tr) tr.remove(); UI.crCalc(); },
+  crCalc() {
+    const f = document.getElementById('fcr'), el = document.getElementById('cr-tot'); if (!f || !el) return;
+    let acc = 0, ut = 0, sc = 0, n = 0;
+    f.querySelectorAll('#cr-righe .cr-r').forEach(tr => {
+      const g = k => num(tr.querySelector(`[name=${k}]`).value), a = g('accordato') || 0, op = g('accordato_operativo'), u = g('utilizzato'), s = u == null ? 0 : Math.max(0, u - (op == null ? a : op));
+      const sm = tr.querySelector('[name=saldo_medio]'), rev = tr.querySelector('[name=categoria]').value === 'revoca'; if (sm.disabled === rev) { sm.disabled = !rev; sm.placeholder = rev ? '' : 'solo a revoca'; }
+      acc += a; ut += u || 0; sc += s; n++; const c = tr.querySelector('.cr-sc'); c.textContent = u == null ? '' : s > 0.005 ? eur(s) : '–'; c.className = 'num cr-sc ' + (s > 0.005 ? 'bad' : 'muted');
+    });
+    const ta = num(f.tot_accordato.value), tu = num(f.tot_utilizzato.value), av = [];
+    if (ta != null && Math.abs(ta - acc) > 0.5) av.push(`La somma degli accordati (${eur2(acc)}) differisce dal totale del prospetto (${eur2(ta)}) di ${eur2(ta - acc)}: manca una riga o c'è un errore.`);
+    if (tu != null && Math.abs(tu - ut) > 0.5) av.push(`La somma degli utilizzati (${eur2(ut)}) differisce dal totale del prospetto (${eur2(tu)}) di ${eur2(tu - ut)}.`);
+    el.innerHTML = `Rapporti: <b>${n}</b> · accordato <b>${eur(acc)}</b> · utilizzato <b>${eur(ut)}</b> (${pct(ut, acc)}) · sconfinamenti <b class="${sc > 0.005 ? 'bad' : ''}">${eur(sc)}</b>` + (av.length ? `<div class="chk-w" style="margin-top:6px">${av.map(esc).join('<br>')}</div>` : '');
+  },
+  async crSalva(form, completo) {
+    await guard(async () => {
+      const ms = form.dataset.mese, D = DOC(), E = D.cr.find(m => d10(m.mese) === ms), esiste = L => L.filter(x => d10(x.mese) === ms);
+      const scad = form.dataset.scad ? D.scad.find(s => s.id === form.dataset.scad) : D.scad.find(s => s.tipo_id === 'cr-bankit' && s.periodo === ms.slice(0, 7));
+      const val = (tr, k) => { const e = tr.querySelector(`[name=${k}]`); return e ? e.value.trim() : ''; };
+      const nm = (tr, k) => { const t = val(tr, k); if (t === '') return null; const x = num(t); if (x == null) throw new Error('valore non numerico: «' + t + '»'); return x; };
+      const righe = [...form.querySelectorAll('#cr-righe .cr-r')].map((tr, i) => ({ id: tr.dataset.id || null, rec: { ordine: i + 1, banca: val(tr, 'banca'), descrizione: val(tr, 'descrizione') || null, categoria: val(tr, 'categoria'), tipo: val(tr, 'tipo'), stato_rapporto: val(tr, 'stato_rapporto'), accordato: nm(tr, 'accordato'), accordato_operativo: nm(tr, 'accordato_operativo'), utilizzato: nm(tr, 'utilizzato'), saldo_medio: val(tr, 'categoria') === 'revoca' ? nm(tr, 'saldo_medio') : null, importo_garantito: nm(tr, 'importo_garantito') } }));
+      if (completo && !righe.length) throw new Error('inserisci almeno un rapporto');
+      righe.forEach((r, i) => { const x = r.rec, c = `riga ${i + 1}${x.banca ? ' (' + x.banca + ')' : ''}`;
+        if (!x.banca) throw new Error(`${c}: scrivi la banca`); if (x.accordato == null || x.accordato < 0) throw new Error(`${c}: manca l'accordato`);
+        if (x.accordato_operativo != null && x.accordato_operativo > x.accordato + 0.005) throw new Error(`${c}: l'accordato operativo non può superare l'accordato`);
+        if (x.utilizzato != null && x.utilizzato < 0) throw new Error(`${c}: l'utilizzato non può essere negativo`); if (completo && x.utilizzato == null) throw new Error(`${c}: manca l'utilizzato`); });
+      const pieno = (tr, ks) => ks.some(k => val(tr, k) !== '');
+      const gar = [...form.querySelectorAll('#cr-gar .cr-g')].filter(tr => pieno(tr, ['banca', 'garanti', 'valore', 'importo_garantito'])).map((tr, i) => { const rec = { ordine: i + 1, banca: val(tr, 'banca'), garanti: val(tr, 'garanti') || null, valore: nm(tr, 'valore'), importo_garantito: nm(tr, 'importo_garantito') }; if (!rec.banca) throw new Error('garanzie: scrivi la banca'); return { id: tr.dataset.id || null, rec }; });
+      const sca = [...form.querySelectorAll('#cr-sca .cr-s')].filter(tr => pieno(tr, ['banca', 'importo', 'nota'])).map((tr, i) => { const rec = { ordine: i + 1, banca: val(tr, 'banca'), importo: nm(tr, 'importo'), stato: val(tr, 'stato'), nota: val(tr, 'nota') || null }; if (!rec.banca) throw new Error('crediti scaduti: scrivi la banca'); return { id: tr.dataset.id || null, rec }; });
+      const ric = [...form.querySelectorAll('#cr-ric .cr-q')].filter(tr => pieno(tr, ['data', 'intermediario', 'causale'])).map((tr, i) => { const rec = { ordine: i + 1, data: val(tr, 'data') || null, intermediario: val(tr, 'intermediario'), causale: val(tr, 'causale') || null }; if (!rec.intermediario) throw new Error('richieste di prima informazione: scrivi l\'intermediario'); return { id: tr.dataset.id || null, rec }; });
+      const rm = { mese: ms, scadenza_id: scad ? scad.id : null, completo, tot_accordato_prospetto: num(form.tot_accordato.value), tot_utilizzato_prospetto: num(form.tot_utilizzato.value), nota: form.nota.value.trim() || null };
+      if (!E) rm.creato_da = chi(); if (completo) { rm.compilato_da = chi(); rm.compilato_il = ora(); }
+      const u = await S.sb.from('cr_mesi').upsert(rm, { onConflict: 'mese' }); if (u.error) throw u.error;
+      const sync = async (tab, items, esist) => {
+        const tenuti = new Set(items.filter(x => x.id).map(x => x.id)), via = esist.filter(x => !tenuti.has(x.id)).map(x => x.id);
+        if (via.length) { if (!puoElim()) throw new Error('togliere righe già salvate richiede il permesso di eliminare'); const r = await S.sb.from(tab).delete().in('id', via); if (r.error) throw r.error; }
+        for (const it of items.filter(x => x.id)) { const r = await S.sb.from(tab).update(it.rec).eq('id', it.id); if (r.error) throw r.error; }
+        const nuovi = items.filter(x => !x.id).map(x => ({ ...x.rec, mese: ms })); if (nuovi.length) { const r = await S.sb.from(tab).insert(nuovi); if (r.error) throw r.error; }
+      };
+      await sync('cr_righe', righe, esiste(D.righe)); await sync('cr_garanzie', gar, esiste(D.gar)); await sync('cr_scaduti', sca, esiste(D.sca)); await sync('cr_richieste', ric, esiste(D.ric));
+      if (scad && scad.stato === 'caricato') { const r = await S.sb.from('doc_scadenze').update({ dati: completo ? 'completo' : 'da_inserire', aggiornato_da: chi(), aggiornato_il: ora() }).eq('id', scad.id); if (r.error) throw r.error; }
+      S.modal = null; await reloadDoc(); if (completo) S.crMese = ms; S._keepScroll = true; render();
+    }, completo ? 'Dati della Centrale Rischi salvati' : 'Bozza salvata: i dati restano da inserire');
+  },
+  crAllineaFido(banca, valore) { return UI.fido(banca, 'cassa', 'accordato', String(valore).replace('.', ',')); }
+});
 
 // ---------- Accesso e avvio ----------
 function renderLogin(msg) {
