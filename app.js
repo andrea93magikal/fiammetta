@@ -549,6 +549,10 @@ const GL = [
   ['quota estero', "Parte del fatturato fatta a clienti con paese diverso dall'Italia (paese in anagrafica NTS; se manca, prefisso della partita IVA). Non c'è un verso «migliore»: descrive la composizione."],
   ['acquisti ogni 100 € fatturati', "Acquisti da fornitori (fatture, IVA esclusa) ÷ fatturato × 100, negli stessi mesi. Non è il margine: mancano le rimanenze e ci sono anche i servizi. 2024-2025 fatture di acquisto del vecchio gestionale, 2026 registro IVA acquisti. Più basso è meglio, salvo che il magazzino stia calando."],
   ['pfn bancaria dal 1 gennaio', "PFN bancaria contabile a fine ultimo mese registrato contro il saldo di apertura dell'anno (caricato in NTS dal bilancio dell'anno prima), con lo stesso criterio di Fiammetta. Più bassa è meglio."],
+  ['cassa generata dal 1 gennaio', "Denaro che l'attività ha prodotto da gennaio all'ultimo mese registrato, prima di rimborsare i debiti: riduzione della PFN bancaria (contabile) + rate dei piani fornitori pagate (Tecno 3FP, Torneria) + imposte e contributi di anni precedenti saldati (conto «Altre imposte esercizi precedenti») + TFR liquidato − apporti dei soci. Non è l'utile: non comprende rimanenze e ammortamenti. Serve a capire quanto reggono le rate."],
+  ['a fine anno, al ritmo attuale', "Cassa generata fin qui riportata a 12 mesi in proporzione ai giorni trascorsi. È un ordine di grandezza: la cassa non è lineare (tredicesima a gennaio, imposte, stagionalità)."],
+  ['cassa generata da inizio anno', "Cassa generata mese per mese (barre) e sommata da gennaio (linea arancione); la linea tratteggiata è la stima a fine anno. Un mese negativo significa che l'attività ha assorbito cassa (per esempio la tredicesima a gennaio). Solo l'anno in corso: la contabilità degli anni scorsi non è in NTS."],
+  [/^cassa generata · /, "Voce del calcolo della cassa generata: le voci dello stesso mese sommate danno «nel mese»; le righe sono mese per mese, l'ultima colonna è il totale del periodo."],
   ['fatturato da inizio anno, anni a confronto', "Fatturato progressivo mese dopo mese, una linea per anno: se la linea dell'anno in corso sta sopra quella dell'anno prima, si fattura di più a parità di mesi."],
   ['fatturato per trimestre', "Fatturato di ogni trimestre, tre anni a confronto. Il trimestre in corso, se incompleto, è tratteggiato e non è confrontabile."],
   ['da dove arriva il fatturato', "Fatturato del periodo diviso tra cliente principale, altri clienti esteri e clienti italiani, per anno."],
@@ -1210,6 +1214,27 @@ function fotoApertura(ap) {
   const p = pfDa(c => perConto[c] || 0, v => perVoce[v] || 0);
   return { ...p, trib: -(perVoce['SP.DEB_TRIBUTARI'] || 0), prev: -(perVoce['SP.DEB_PREVIDENZIALI'] || 0), crediti: perVoce['SP.CREDITI_CLIENTI'] || 0, daEmettere: perVoce['SP.CLIENTI_DA_EMETTERE'] || 0 };
 }
+// Cassa generata dall'attività da inizio anno (definizione della nota «Sostenibilità 2027», 25/11/2026): è il denaro che l'attività ha prodotto prima di rimborsare i debiti.
+//   cassa generata = riduzione della PFN bancaria + pagamenti di debiti non bancari − apporti dei soci
+//  · riduzione PFN bancaria: PFN contabile del mese prima (o di apertura) meno quella a fine mese (stessa PFN del resto della pagina)
+//  · pagamenti non bancari: rate dei piani fornitori segnate pagate (Tecno 3FP, Torneria), «Altre imposte esercizi precedenti» (voce CE.STRAORD_IMPOSTE_PREC: carichi AdER/INPS di anni prima saldati) e TFR liquidato (movimenti in dare del fondo TFR)
+//  · apporti dei soci: aumento del finanziamento soci (denaro entrato dai soci, non prodotto dall'attività)
+// Non è l'utile (niente rimanenze, ammortamenti, crediti e fornitori fuori dalla PFN): è una misura di cassa. Solo l'anno in corso, perché la contabilità degli anni scorsi non è in NTS.
+function calcCassaGenerata(X, ap) {
+  const D = S.data, A = X.A, nM = X.nM; if (!ap || !nM) return null;
+  const Z = () => Array(12).fill(0), imp = Z(), tfr = Z(), forn = Z();
+  (D.saldiMese || []).forEach(r => { if (Number(r.anno) !== A) return; const m = Number(r.mese) - 1; if (r.voce === 'CE.STRAORD_IMPOSTE_PREC') imp[m] += Number(r.dare) - Number(r.avere); else if (r.voce === 'SP.TFR') tfr[m] += Number(r.dare); });
+  (D.rate || []).forEach(r => { if (r.tipo !== 'fornitore' || r.stato !== 'pagata') return; const d = String(r.data_pagamento || r.scadenza || ''); if (Number(d.slice(0, 4)) !== A) return; forn[Number(d.slice(5, 7)) - 1] += Number(r.importo) || 0; });
+  const nul = () => Array(12).fill(null), dP = nul(), dS = nul(), mens = nul(), cumul = nul(), fo = nul(), im = nul(), tf = nul();
+  let prevP = ap.pfn, prevS = ap.soci, cum = 0;
+  for (let i = 0; i < nM; i++) {
+    const p = X.pf[i]; dP[i] = prevP - p.pfn; dS[i] = p.soci - prevS; fo[i] = forn[i]; im[i] = imp[i]; tf[i] = tfr[i];
+    mens[i] = dP[i] + fo[i] + im[i] + tf[i] - dS[i]; cum += mens[i]; cumul[i] = cum; prevP = p.pfn; prevS = p.soci;
+  }
+  const giorniAnno = (new Date(A + 1, 0, 1) - new Date(A, 0, 1)) / 864e5, trascorsi = Math.round((new Date(A, nM, 1) - new Date(A, 0, 1)) / 864e5);
+  return { nM, dP, forn: fo, imp: im, tfr: tf, dS, mens, cumul, cum, stima: nM < 12 ? cum * giorniAnno / trascorsi : null,
+    tot: { pfn: sum(dP.slice(0, nM)), forn: sum(fo.slice(0, nM)), imp: sum(im.slice(0, nM)), tfr: sum(tf.slice(0, nM)), soci: sum(dS.slice(0, nM)) } };
+}
 function pageAnnoSuAnno() {
   const D = S.data, testa = `<div class="head"><h2>Andamento · anno su anno</h2></div>${andTabs()}`;
   const att1 = assicuraAnno(testa), att2 = assicuraSaldiMese(testa), att = att1 || att2; if (att) return att;
@@ -1244,12 +1269,20 @@ function pageAnnoSuAnno() {
   const giud = hasP ? [['fatturato', vF], ['fatturato senza ' + pc, pc ? vS : null], ['peso del cliente principale', pc ? variaz(y.quota, p.quota, false, 1) : null], ['clienti attivi', vN], ['fatture emesse', vV], ['acquisti ogni 100 € fatturati', p.rapp != null && y.rapp != null ? variaz(y.rapp, p.rapp, false, 1) : null], ['PFN bancaria', cn ? variaz(cn.pfn, ap.pfn, false, 1) : null]].filter(([, v]) => v) : [];
   const nmG = c => giud.filter(([, v]) => v.cls === c).map(([n]) => n);
   if (giud.length) sint.unshift(`Su ${giud.length} indici valutabili: <b>${nmG('good').length} ${nmG('good').length === 1 ? 'migliora' : 'migliorano'}</b>${nmG('good').length ? ' (' + nmG('good').join(', ') + ')' : ''}, <b>${nmG('bad').length} ${nmG('bad').length === 1 ? 'peggiora' : 'peggiorano'}</b>${nmG('bad').length ? ' (' + nmG('bad').join(', ') + ')' : ''}${nmG('plain').length ? `, ${nmG('plain').length} ${nmG('plain').length === 1 ? 'stabile' : 'stabili'} (${nmG('plain').join(', ')})` : ''}. Confronto a parità di mesi con il ${a1}; la PFN contro il 1 gennaio.`);
+  const card = (t, graf, lett, extra) => `<div class="card"><h3>${t}</h3>${graf}<div class="small" style="margin-top:8px">${lett}</div>${extra || ''}</div>`;
   // ---- fatturato cumulato
   const cum = a => { let c = 0; return C.fat[a].map((v, m) => (a === A && m >= nM) ? null : (c += v)); };
   const lineeC = anni.map((a, i) => R1[a].ha ? { n: String(a), c: COL_ANNO[i], v: cum(a) } : null).filter(Boolean);
   const cCum = svgGrafico({ titolo: 'Fatturato da inizio anno, cumulato, anni a confronto', lab: MESI3, h: 240, line: lineeC });
   const rimane = hasP && nM < 12 ? p.fAnno - y.f : null;
   const letCum = `A fine ${mese}: ${eur(y.f)} nel ${A}${hasP ? `, ${eur(p.f)} nel ${a1}` : ''}${hasQ ? `, ${eur(q.f)} nel ${a0}` : ''}. ${hasP ? `Il ${a1} è chiuso a ${eur(p.fAnno)}` : ''}${hasQ ? `, il ${a0} a ${eur(q.fAnno)}${hasP ? ` (${fr(p.fAnno, q.fAnno)})` : ''}` : ''}.${rimane != null && rimane > 0 ? ` Per eguagliare il ${a1} intero servirebbero ${eur(rimane)} nei mesi che restano; negli stessi mesi del ${a1} sono stati fatturati ${eur(p.fAnno - p.f)}.` : ''} Fatture meno note di credito, IVA esclusa, per data fattura.`;
+  // ---- cassa generata da inizio anno (solo anno in corso)
+  const CG = ap && X && X.nM ? calcCassaGenerata(X, ap) : null;
+  const cardCG = CG ? card('Cassa generata da inizio anno',
+    `<div class="row4" style="margin-bottom:10px">${kpiBox('Cassa generata dal 1 gennaio', eur(CG.cum), `a fine ${nomeX} (contabile) · prima di rimborsare i debiti`)}${CG.stima != null ? kpiBox('A fine anno, al ritmo attuale', eur(CG.stima), 'stima proporzionale ai giorni trascorsi: un ordine di grandezza') : ''}</div>`
+      + svgGrafico({ titolo: 'Cassa generata da inizio anno', lab: MESI3, h: 240, stack: false, bar: [{ n: 'Cassa generata nel mese', c: '#c9b9a6', v: CG.mens }], line: [{ n: 'Cumulata da inizio anno', c: '#d9480f', v: CG.cumul }], ref: CG.stima != null ? [{ v: CG.stima, t: 'stima a fine anno', c: '#5b7fa6' }] : [] }),
+    `Da gennaio a ${nomeX} l'attività ha generato <b>${eur(CG.cum)}</b> di cassa prima di rimborsare i debiti: riduzione della PFN bancaria ${eur(CG.tot.pfn)} (contabile) + rate dei piani fornitori pagate ${eur(CG.tot.forn)} (Tecno 3FP, Torneria) + imposte e contributi di anni precedenti saldati ${eur(CG.tot.imp)} + TFR liquidato ${eur(CG.tot.tfr)} − apporti dei soci ${eur(CG.tot.soci)}. Non è l'utile: mancano rimanenze e ammortamenti, e crediti e fornitori contano solo per quanto passa dalla PFN. ${CG.stima != null ? `Riportata a 12 mesi in proporzione ai giorni trascorsi sarebbe circa ${eur(CG.stima)} a fine anno: la cassa non è lineare (tredicesima a gennaio, imposte, stagionalità), quindi è un ordine di grandezza. ` : ''}La PFN è quella contabile: quando si registrano i movimenti bancari ancora mancanti la cifra cambia.`)
+    : card('Cassa generata da inizio anno', '', `Servono i saldi di apertura dell'anno e almeno un mese registrato in prima nota.`);
   // ---- trimestri
   const trim = a => [0, 1, 2, 3].map(t => sum(C.fat[a].slice(3 * t, 3 * t + 3).filter((v, i) => a !== A || 3 * t + i < nM)));
   const inc = [0, 1, 2, 3].filter(t => 3 * t + 3 > nM);
@@ -1290,15 +1323,15 @@ function pageAnnoSuAnno() {
     ${rA('Utile (bilancio)', a => STORICO[a] && a < A ? STORICO[a].utile : null, eur, hasQ && STORICO[a0] && STORICO[a1] ? chipN(STORICO[a1].utile, STORICO[a0].utile, true) : '', '')}
   </table></div>`;
   const letA = `Fatturato e acquisti sono sempre fatture: ${a0} e ${a1} dal vecchio gestionale, ${A} da NTS (acquisti: registro IVA). I confronti a destra sono a parità di mesi (${lab}); le colonne ${a0} e ${a1} sono anni interi.${e25 ? ` Personale: il «comparabile» ${a1} di ${eur(RIF25.personaleComparabile)} toglie dicembre ${a1 - 1} e la tredicesima registrati a gennaio (il bilancio dice ${eur(STORICO[2025].personale)}); nel ${A} sono i costi registrati in prima nota${X && X.nM && sum(X.persMancante) > 0 ? ` più una stima per i mesi non ancora registrati (${eur(sum(X.persMancante))})` : ''}${X && X.nM ? `, da gennaio a ${nomeX}` : ''}. Gli oneri finanziari ${a1} (7.699 €) avevano le commissioni SBF tra i servizi, quelli ${A} no: non si confrontano.` : ''} <b>EBITDA e utile ${A}</b> non sono confrontabili finché non ci sono rimanenze, ammortamenti e TFR (bilancio ${A}); fino ad allora il risultato di prima nota (pagina «Mese per mese») serve solo per la direzione.`;
-  const card = (t, graf, lett, extra) => `<div class="card"><h3>${t}</h3>${graf}<div class="small" style="margin-top:8px">${lett}</div>${extra || ''}</div>`;
   // ---- numeri e controlli
   const riga = (t, arr, tot) => `<tr><td class="nowrap">${t}</td>${arr.map((v, i) => `<td class="num">${v == null ? '–' : eur(v)}</td>`).join('')}<td class="num">${tot == null ? '' : eur(tot)}</td></tr>`;
   const righeN = anni.filter(a => R1[a].ha).map(a => riga(`Fatturato ${a}`, C.fat[a].map((v, m) => a === A && m >= nM ? null : v), a === A ? R1[a].f : R1[a].fAnno) + (C.acq[a] ? riga(`Acquisti ${a}`, C.acq[a].map((v, m) => a === A && m >= nM ? null : v), a === A ? R1[a].acq : R1[a].acqAnno) : '')).join('');
+  const tt = a => a ? sum(a) : null, righeCG = CG ? riga('Cassa generata · riduzione PFN bancaria', CG.dP, tt(CG.dP)) + riga('Cassa generata · rate piani fornitori pagate', CG.forn, tt(CG.forn)) + riga('Cassa generata · imposte e contributi anni precedenti', CG.imp, tt(CG.imp)) + riga('Cassa generata · TFR liquidato', CG.tfr, tt(CG.tfr)) + riga('Cassa generata · apporti dei soci (−)', CG.dS.map(v => v == null ? null : -v), -tt(CG.dS)) + riga('<b>Cassa generata · nel mese</b>', CG.mens, tt(CG.mens)) + riga('Cassa generata · cumulata', CG.cumul, null) : '';
   const topT = anni.filter(a => R1[a].ha).map(a => `<tr><td>${a}</td><td>${R1[a].top.map(([c, v]) => `${esc(C.nomeDi(c))} ${eur(v)}`).join(' · ')}</td></tr>`).join('');
   const controlli = [];
   if (STORICO[a1] && STORICO[a1].ricavi && p.ha) controlli.push(`${a1}: fatture ${eur(p.fAnno)}${a1 === 2025 ? ` contro registri vendite ${eur(RIF25.ricavi)} (${p.fAnno - RIF25.ricavi >= 0 ? '+' : '−'}${eur(Math.abs(p.fAnno - RIF25.ricavi))})` : ''} e ricavi di bilancio ${eur(STORICO[a1].ricavi)}.`);
   if (X && X.nM) { const fPn = sum(C.fat[A].slice(0, X.nM)); controlli.push(`${A}, gennaio–${nomeX}: fatture ${eur(fPn)} contro ricavi in prima nota ${eur(sum(X.ric))} (${fPn - sum(X.ric) >= 0 ? '+' : '−'}${eur(Math.abs(fPn - sum(X.ric)))}: altri ricavi e sfasamenti di registrazione).`); }
-  const tab = `<details class="piano" style="margin-top:14px"><summary><span class="nm">I numeri di tutti i grafici, mese per mese</span><span class="small muted">per le verifiche</span></summary><div class="body"><div class="scroll"><table class="ce"><tr><th>Voce</th>${MESI3.map(l => `<th class="num">${l}</th>`).join('')}<th class="num">${nM >= 12 ? 'anno' : 'periodo'}</th></tr>${righeN}</table></div>
+  const tab = `<details class="piano" style="margin-top:14px"><summary><span class="nm">I numeri di tutti i grafici, mese per mese</span><span class="small muted">per le verifiche</span></summary><div class="body"><div class="scroll"><table class="ce"><tr><th>Voce</th>${MESI3.map(l => `<th class="num">${l}</th>`).join('')}<th class="num">${nM >= 12 ? 'anno' : 'periodo'}</th></tr>${righeN}${righeCG}</table></div>
     <div class="small" style="margin-top:10px"><b>Primi 5 clienti (${lab})</b></div><div class="scroll"><table class="ce">${topT}</table></div>
     <div class="small" style="margin-top:10px">Acquisti: ${anni.filter(a => C.acq[a]).map(a => `${a} ${fonteTxt(a)}`).join('; ')}.<br>${controlli.map(esc).join('<br>')}</div></div></details>`;
   return `<div class="head"><h2>Andamento · anno su anno</h2><span class="small muted">${a0}, ${a1} e ${A} a parità di mesi (${lab})</span></div>${andTabs()}
@@ -1307,6 +1340,7 @@ function pageAnnoSuAnno() {
   ${sint.length ? `<div class="card" style="margin-bottom:14px"><h3>In sintesi</h3><div class="small">${sint.join(' ')}</div></div>` : ''}
   <div class="stack">
   ${card('Fatturato da inizio anno, anni a confronto', cCum, letCum)}
+  ${cardCG}
   <div class="rowg">${card('Fatturato per trimestre', cTrim, letTrim)}${card('Da dove arriva il fatturato', cMix, letMix)}</div>
   <div class="rowg">${card('Acquisti e fatturato', cAcq, letAcq)}${card('Inizio anno contro oggi', tabB, letB)}</div>
   ${card('Anno per anno', tabA, letA)}
