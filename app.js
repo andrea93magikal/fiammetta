@@ -536,7 +536,7 @@ const GL = [
   ['debito finanziario e pfn', "Per ogni fine mese: la barra è il debito lordo (finanziamenti, anticipi, scoperti di c/c, finanziamento soci), la linea nera la PFN bancaria (senza soci), la linea verde la liquidità. L'ultima colonna tratteggiata è la stima di oggi."],
   ['ricavi per mese', "Ricavi registrati in ogni mese (IVA esclusa), con la media mobile a 3 mesi e la media mensile dell'anno prima."],
   [/^ricavi per trimestre/, "Ricavi di ogni trimestre contro lo stesso trimestre dell'anno prima (registri vendite). Il trimestre in corso, se incompleto, è tratteggiato e non è confrontabile."],
-  ['margine di contribuzione e costi fissi', "Margine di contribuzione e costi fissi sommati da gennaio: quando la linea verde sta sopra quella rossa la gestione corrente copre i costi fissi (prima di rimanenze, ammortamenti, TFR e oneri finanziari)."],
+  ['punto di pareggio (break-even)', "Fatturato annuo a cui il margine di contribuzione copre esattamente i costi fissi: costi fissi dell'anno ÷ margine di contribuzione %. Sotto quel fatturato si perde, sopra si guadagna. Costi fissi e fatturato sono quelli da inizio anno portati a 12 mesi; prima di rimanenze, ammortamenti, TFR e oneri finanziari."],
   ['costi fissi per mese', "Personale, servizi fissi, affitti e noleggi, altri oneri, mese per mese. Gli stipendi non ancora registrati sono aggiunti come stima (tratteggiati)."],
   ['crediti verso clienti', "Fatture e RiBa aperte verso i clienti a fine mese, lorde (IVA compresa, comprese le fatture anticipate). Esclude il conto «Clienti c/fatture da emettere», che è un saldo di apertura mai movimentato."],
   ['erario e inps', "Debiti verso Erario e INPS/INAIL a fine mese, come registrati in NTS."],
@@ -1043,6 +1043,43 @@ function svgGrafico(o) {
   const leg = [...bars.map(b => `<span><i class="sq" style="background:${b.c}"></i>${esc(b.n)}</span>`), ...lines.map(l => `<span><i class="ln" style="border-color:${l.c};${l.dash ? 'border-top-style:dashed' : ''}"></i>${esc(l.n)}</span>`), ...(o.ref || []).map(r => `<span><i class="ln" style="border-color:${r.c || '#7d6f61'};border-top-style:dashed"></i>${esc(r.t)}</span>`)].join('');
   return `<div class="leg small">${leg}</div><div class="scroll gr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titolo || 'grafico')}" style="width:100%;min-width:520px;height:auto;display:block">${g}</svg></div><div class="small muted hint-scroll">scorri il grafico di lato per vedere tutti i mesi</div>`;
 }
+// Grafico del punto di pareggio (break-even) in SVG. o: { F: costi fissi annui, m: margine di contribuzione (0-1), R: fatturato annuo stimato, anno }
+// Asse orizzontale = fatturato annuo; rette: ricavi (y = x), costi totali (F + (1 − m)·x), costi fissi (F). Il pareggio è dove ricavi e costi totali si incontrano.
+function svgPareggio(o) {
+  const F = o.F, m = o.m, R = o.R, be = m > 0 ? F / m : null;
+  if (!(F > 0) || !(m > 0) || !(m < 1)) return '<div class="muted small">Servono almeno un mese di ricavi e un margine di contribuzione positivo per calcolare il pareggio.</div>';
+  const W = 640, H = 270, L = 50, Rm = 14, T = 16, B = 34;
+  const nice = x => { const e = Math.pow(10, Math.floor(Math.log10(x || 1))), f = x / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; };
+  const sxStep = nice(Math.max(be, R || 0) * 1.25 / 5), xmax = Math.ceil(Math.max(be, R || 0) * 1.25 / sxStep) * sxStep;
+  const ct = x => F + (1 - m) * x, ymax0 = Math.max(xmax, ct(xmax)), syStep = nice(ymax0 / 4), ytop = Math.ceil(ymax0 / syStep - 1e-9) * syStep;
+  const x = v => L + (W - L - Rm) * v / xmax, y = v => T + (H - T - B) * (1 - v / ytop), p = (a, b) => `${x(a).toFixed(1)},${y(b).toFixed(1)}`;
+  let g = '';
+  for (let t = 0; t <= ytop + syStep / 2; t += syStep) g += `<line x1="${L}" x2="${W - Rm}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" stroke="${t ? '#e6dfd5' : '#9b8d7e'}" stroke-width="1"/><text x="${L - 6}" y="${(y(t) + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="#6f655a">${kk(t)}</text>`;
+  for (let t = 0; t <= xmax + sxStep / 2; t += sxStep) g += `<line x1="${x(t).toFixed(1)}" x2="${x(t).toFixed(1)}" y1="${y(0).toFixed(1)}" y2="${(y(0) + 4).toFixed(1)}" stroke="#9b8d7e"/><text x="${x(t).toFixed(1)}" y="${H - 18}" text-anchor="middle" font-size="11" fill="#6f655a">${kk(t)}</text>`;
+  g += `<text x="${((L + W - Rm) / 2).toFixed(1)}" y="${H - 3}" text-anchor="middle" font-size="11" fill="#6f655a">fatturato annuo</text>`;
+  // zona di perdita (prima del pareggio) e di utile (dopo)
+  g += `<polygon points="${p(0, 0)} ${p(be, be)} ${p(0, F)}" fill="#c92a2a" fill-opacity=".09"/><polygon points="${p(be, be)} ${p(xmax, xmax)} ${p(xmax, ct(xmax))}" fill="#2b8a3e" fill-opacity=".11"/>`;
+  const xp = be * 0.3; g += `<text x="${x(xp).toFixed(1)}" y="${(y((xp + ct(xp)) / 2) + 4).toFixed(1)}" font-size="11" fill="#c92a2a" text-anchor="middle">perdita</text>`;
+  const xu = (be + xmax) / 2; g += `<text x="${x(xu).toFixed(1)}" y="${(y((xu + ct(xu)) / 2) + 4).toFixed(1)}" font-size="11" fill="#2b8a3e" text-anchor="middle">utile</text>`;
+  // rette
+  g += `<line x1="${x(0)}" y1="${y(F).toFixed(1)}" x2="${x(xmax).toFixed(1)}" y2="${y(F).toFixed(1)}" stroke="#8d7f70" stroke-width="1.6" stroke-dasharray="6 4"/>`;
+  g += `<line x1="${x(0)}" y1="${y(F).toFixed(1)}" x2="${x(xmax).toFixed(1)}" y2="${y(ct(xmax)).toFixed(1)}" stroke="#c92a2a" stroke-width="2.2"/>`;
+  g += `<line x1="${x(0)}" y1="${y(0).toFixed(1)}" x2="${x(xmax).toFixed(1)}" y2="${y(xmax).toFixed(1)}" stroke="#2b8a3e" stroke-width="2.2"/>`;
+  // fatturato dell'anno (stima)
+  if (R > 0) {
+    const xr = x(R), anc = xr > W - 150 ? 'end' : 'start', dx = anc === 'end' ? -5 : 5;
+    g += `<line x1="${xr.toFixed(1)}" x2="${xr.toFixed(1)}" y1="${T}" y2="${y(0).toFixed(1)}" stroke="#5b7fa6" stroke-width="1.6" stroke-dasharray="5 3"><title>${esc(`Fatturato ${o.anno} stimato: ${eur(R)}`)}</title></line>`;
+    g += `<circle cx="${xr.toFixed(1)}" cy="${y(R).toFixed(1)}" r="3.5" fill="#fff" stroke="#2b8a3e" stroke-width="1.8"/><circle cx="${xr.toFixed(1)}" cy="${y(ct(R)).toFixed(1)}" r="3.5" fill="#fff" stroke="#c92a2a" stroke-width="1.8"/>`;
+    g += `<text x="${(xr + dx).toFixed(1)}" y="${T + 10}" text-anchor="${anc}" font-size="11" fill="#5b7fa6">fatturato ${o.anno} stimato ${kk(R)}</text>`;
+  }
+  // punto di pareggio
+  const xb = x(be), ab = xb > W - 140 ? 'end' : 'start';
+  g += `<line x1="${xb.toFixed(1)}" x2="${xb.toFixed(1)}" y1="${y(be).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#1f1b16" stroke-width="1" stroke-dasharray="3 3"/>`;
+  g += `<circle cx="${xb.toFixed(1)}" cy="${y(be).toFixed(1)}" r="5" fill="#1f1b16"><title>${esc(`Punto di pareggio: ${eur(be)} di fatturato annuo`)}</title></circle>`;
+  g += `<text x="${(xb + (ab === 'end' ? -8 : 8)).toFixed(1)}" y="${(y(be) + 16).toFixed(1)}" text-anchor="${ab}" font-size="11.5" font-weight="700" fill="#1f1b16">pareggio ${kk(be)}</text>`;
+  const leg = [['#2b8a3e', 'Ricavi', ''], ['#c92a2a', 'Costi totali (fissi + variabili)', ''], ['#8d7f70', 'Costi fissi', 'border-top-style:dashed'], ['#5b7fa6', 'Fatturato dell\'anno, stima', 'border-top-style:dashed']].map(([c, t, s]) => `<span><i class="ln" style="border-color:${c};${s}"></i>${esc(t)}</span>`).join('');
+  return `<div class="leg small">${leg}</div><div class="scroll gr"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Punto di pareggio" style="width:100%;min-width:520px;height:auto;display:block">${g}</svg></div><div class="small muted hint-scroll">scorri il grafico di lato per vederlo tutto</div>`;
+}
 // storico mensile dei conti: si legge una volta sola per ogni invio dal gestionale (non a ogni aggiornamento della pagina). Restituisce il testo da mostrare finché non è pronto (null = pronto)
 function assicuraSaldiMese(testa) {
   const D = S.data, chiave = String(D.stato.ultimo_invio || '') + '|' + String(D.stato.ultima_registrazione || '');
@@ -1101,8 +1138,9 @@ function pageAndamentoMese() {
   const cTrim = svgGrafico({ titolo: 'Ricavi per trimestre contro l\'anno prima', lab: ['T1', 'T2', 'T3', 'T4'], stack: false, bar: [{ n: String(A - 1), c: '#c9b9a6', v: RIF25.ricaviTrim }, { n: String(A), c: '#d9480f', v: [0, 1, 2, 3].map(q => X.trim[q] ? X.trim[q].v : 0), ghost: X.trim.map((t, q) => t.mesi < 3 ? q : -1).filter(q => q >= 0) }], etic: i => kk(RIF25.ricaviTrim[i]) });
   const letTrim = X.trim.map((t, q) => `T${q + 1}: ${eur(t.v)} contro ${eur(RIF25.ricaviTrim[q])} (${dT[q].testo})${t.mesi < 3 ? ` — solo ${t.mesi} ${t.mesi === 1 ? 'mese' : 'mesi'}, non confrontabile` : ''}`).join(' · ') + `. ${A - 1}: registri vendite.`;
   // ---- margine e costi fissi
-  const cMarg = svgGrafico({ titolo: 'Margine di contribuzione e costi fissi, progressivi', lab, line: [{ n: 'Margine di contribuzione (ricavi − costi variabili), cumulato', c: '#2b8a3e', v: X.mdcC }, { n: 'Costi fissi, cumulati', c: '#c92a2a', v: X.fisC }] });
-  const letMarg = `A fine ${nome(last)} il margine di contribuzione cumulato è ${eur(X.mdcC[last])} (${n1(X.margC[last])}% dei ricavi) e i costi fissi ${eur(X.fisC[last])}${ultimaPers.length ? ` (compreso il personale di ${ultimaPers.map(nome).join(', ')} non ancora registrato, stimato ${eur(sum(X.persMancante))})` : ''}: la differenza, <b>${eur(X.mdcC[last] - X.fisC[last])}</b>, è il risultato operativo <i>di prima nota</i>. Attenzione: è prima della variazione delle rimanenze (l'inventario è a luglio e dicembre), degli ammortamenti e del TFR, quindi è più alto del vero e non si confronta con l'EBITDA ${A - 1} di bilancio (61.975 €, 6,2%). Serve a vedere la direzione, non il livello.`;
+  const fisAnno = X.fisC[last] / nM * 12, ricAnno = X.ricC[last] / nM * 12, mPar = X.ricC[last] > 0 ? X.mdcC[last] / X.ricC[last] : 0, bep = mPar > 0 ? fisAnno / mPar : null;
+  const cMarg = svgPareggio({ F: fisAnno, m: mPar, R: ricAnno, anno: A });
+  const letMarg = bep == null ? 'Il margine di contribuzione non è positivo: il pareggio non si può calcolare.' : `Da gennaio a ${nome(last)}, portati a 12 mesi: costi fissi circa ${eur(fisAnno)} l'anno${ultimaPers.length ? ` (compreso il personale di ${ultimaPers.map(nome).join(', ')} non ancora registrato, stimato ${eur(sum(X.persMancante))})` : ''}, margine di contribuzione ${n1(100 * mPar)}% dei ricavi. Il <b>punto di pareggio</b> è a <b>${eur(bep)}</b> di fatturato annuo (costi fissi ÷ margine). Al ritmo attuale il fatturato ${A} arriva a circa ${eur(ricAnno)}: ${ricAnno >= bep ? `${eur(ricAnno - bep)} sopra il pareggio (margine di sicurezza ${n1(100 * (ricAnno - bep) / ricAnno)}%)` : `${eur(bep - ricAnno)} sotto il pareggio`}. Attenzione: è prima della variazione delle rimanenze (l'inventario è a luglio e dicembre), degli ammortamenti e del TFR, quindi il pareggio vero è più alto. Serve a vedere la direzione, non il livello.`;
   // ---- costi fissi
   const ghP = ultimaPers;
   const cFissi = svgGrafico({ titolo: 'Costi fissi per mese', lab, bar: [{ n: 'Personale', c: '#d9480f', v: X.pers }, { n: 'Personale non ancora registrato (stima)', c: '#d9480f', v: X.persMancante, ghost: ghP }, { n: 'Servizi fissi', c: '#f59f00', v: X.serv }, { n: 'Affitti e noleggi', c: '#8d7f70', v: X.god }, { n: 'Altri oneri', c: '#c9b9a6', v: X.altri }], etic: i => kk(X.fisAdj[i]) });
@@ -1137,7 +1175,7 @@ function pageAndamentoMese() {
   ${card('Debito finanziario e PFN', cDebito, letDebito)}
   ${cardCG}
   <div class="rowg">${card('Ricavi per mese', cRic, letRic)}${card('Ricavi per trimestre contro ' + (A - 1), cTrim, letTrim)}</div>
-  <div class="rowg">${card('Margine di contribuzione e costi fissi', cMarg, letMarg)}${card('Costi fissi per mese', cFissi, letFissi)}</div>
+  <div class="rowg">${card('Punto di pareggio (break-even)', cMarg, letMarg)}${card('Costi fissi per mese', cFissi, letFissi)}</div>
   <div class="rowg">${card('Crediti verso clienti', cCred, letCred)}${card('Erario e INPS', cErar, letErar)}</div>
   </div>${tab}`;
 }
