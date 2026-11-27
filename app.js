@@ -1406,8 +1406,8 @@ function pageAnnoSuAnno() {
   const e25 = a1 === 2025, pm = X && X.nM ? (sum(X.pers) + sum(X.persMancante)) / X.nM : null, pmP = e25 ? RIF25.personaleComparabile / 12 : null;
   const persPct = X && X.nM && sum(X.ric) > 0 ? 100 * (sum(X.pers) + sum(X.persMancante)) / sum(X.ric) : null, persPctP = e25 && p.fAnno > 0 ? 100 * RIF25.personaleComparabile / p.fAnno : null;
   const cel = v => `<td class="num">${v}</td>`, nd = '<span class="muted">n.d.</span>';
-  const rA = (t, f, fmt, ch1, ch2, cls) => `<tr class="${cls || ''}"><td>${t}</td>${[a0, a1, A].map(a => cel(f(a) == null ? nd : fmt(f(a)))).join('')}<td>${ch1 || ''}</td><td>${ch2 || ''}</td></tr>`;
-  const tabA = `<div class="scroll"><table class="ce"><tr><th>Voce</th><th class="num">${a0}, anno</th><th class="num">${a1}, anno</th><th class="num">${A}, ${lab}</th><th>${a1} su ${a0}</th><th>${A} su ${a1}, ${lab}</th></tr>
+  const rA = (t, f, fmt, ch1, ch2, cls) => { const c = a => cel(f(a) == null ? nd : fmt(f(a))); return `<tr class="${cls || ''}"><td>${t}</td>${c(a0)}${c(a1)}<td>${ch1 || ''}</td>${c(A)}<td>${ch2 || ''}</td></tr>`; };
+  const tabA = `<div class="scroll"><table class="ce"><tr><th>Voce</th><th class="num">${a0}, anno</th><th class="num">${a1}, anno</th><th>${a1} su ${a0}</th><th class="num">${A}, ${lab}</th><th>${A} su ${a1}, ${lab}</th></tr>
     ${rA('Fatturato', a => a === A ? R1[a].f : R1[a].ha ? R1[a].fAnno : null, eur, hasQ && hasP ? chipN(p.fAnno, q.fAnno, true) : '', hasP ? chipN(y.f, p.f, true) : '')}
     ${rA('Acquisti da fornitori', a => a === A ? R1[a].acq : R1[a].acqAnno, eur, hasQ && hasP && q.acqAnno && p.acqAnno ? chipN(p.acqAnno, q.acqAnno, false, true) : '', hasP && p.acq != null && y.acq != null ? chipN(y.acq, p.acq, false, true) : '')}
     ${rA('Acquisti ogni 100 € fatturati', a => a === A ? R1[a].rapp : R1[a].rappAnno, v => n1(v) + ' €', hasQ && hasP && q.rappAnno != null && p.rappAnno != null ? punti(p.rappAnno, q.rappAnno, false) : '', hasP && p.rapp != null && y.rapp != null ? punti(y.rapp, p.rapp, false) : '')}
