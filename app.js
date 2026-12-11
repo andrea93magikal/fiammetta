@@ -649,7 +649,7 @@ function render() {
   if (S._anchor) { const a = document.getElementById(S._anchor); S._anchor = null; if (a) a.scrollIntoView({ block: 'start' }); }
   const first = document.querySelector('.modal input:not([type=hidden]):not([type=checkbox]),.modal select');
   if (S.modal && S.modal.type === 'dilazione') UI.dilTot();
-  if (S.modal && S.modal.type === 'doc_cr') UI.crCalc();
+  if (S.modal && S.modal.type === 'doc_cr') { UI.crCalc(); UI.crAuto(); }
   const sicuro = document.querySelector('.modal button[autofocus]');
   if (sicuro && S.modal && !S.modal._f) { sicuro.focus(); S.modal._f = true; }
   else if (first && S.modal && !S.modal._f) { first.focus(); S.modal._f = true; }
@@ -2678,14 +2678,150 @@ function crPrecompila(ms) {
     righe: da ? dal(D.righe).map(r => ({ banca: r.banca, descrizione: r.descrizione, categoria: r.categoria, tipo: r.tipo, accordato: r.accordato, accordato_operativo: r.accordato_operativo, stato_rapporto: 'regolare' })) : [],
     gar: da ? dal(D.gar).map(g => ({ banca: g.banca, garanti: g.garanti, valore: g.valore, importo_garantito: g.importo_garantito })) : [] };
 }
+// ---- Centrale Rischi: lettura del PDF della Banca d'Italia (v2.11) ----
+// Il prospetto è un PDF con testo vero (non una scansione): si leggono le parole con la loro posizione sul foglio e si ricostruiscono le tabelle.
+// Il modulo si compila da solo, ma resta sempre da controllare e salvare: nulla viene registrato senza il tasto «Salva i dati».
+const CR_MESI_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const CR_PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const crVic = (a, b, d) => Math.abs(a - b) <= d, crNUM = /^\d{1,3}(?:\.\d{3})*$/, crV = s => Number(s.replace(/\./g, ''));
+const crTitolo = t => t.toLowerCase().replace(/(^|[\s,'’(-])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
+function crPdfLib() {
+  if (window.pdfjsLib) return Promise.resolve();
+  return new Promise((ok, ko) => {
+    const s = document.createElement('script'); s.src = CR_PDFJS + 'pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = CR_PDFJS + 'pdf.worker.min.js'; ok(); };
+    s.onerror = () => ko(new Error('non riesco a caricare il lettore di PDF (serve la connessione a internet)')); document.head.appendChild(s);
+  });
+}
+// Pagine del prospetto che interessano (rilevazione mensile, richieste di informazione, servicer); dalla prima pagina di guida in poi si smette di leggere
+async function crPdfPagine(percorso) {
+  await crPdfLib();
+  const su = await S.sb.storage.from('documenti').createSignedUrl(percorso, 300); if (su.error) throw su.error;
+  const buf = await (await fetch(su.data.signedUrl)).arrayBuffer(), doc = await window.pdfjsLib.getDocument({ data: buf }).promise, pag = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    const its = tc.items.map(i => ({ s: i.str.trim(), x: Math.round(i.transform[4]), y: Math.round(i.transform[5]) })).filter(i => i.s), tx = its.map(i => i.s).join(' ');
+    const tipo = /DATA DI RIFERIMENTO/.test(tx) ? 'dati' : /RICHIESTE DI INFORMAZIONE/.test(tx) ? 'ric' : /LISTA DEI SERVICER/.test(tx) ? 'serv' : null;
+    if (!tipo && p > 1) break;
+    if (tipo) pag.push({ tipo, its });
+  }
+  return pag;
+}
+function crBancaCR(nome) {
+  const u = nome.toUpperCase();
+  if (/BPER/.test(u)) return 'BPER'; if (/CASSA PADANA/.test(u)) return 'Cassa Padana'; if (/CENTRO DELLE ALPI/.test(u)) return 'Centro delle Alpi SME';
+  if (/CREDITO EMILIANO|CREDEM/.test(u)) return 'Credem'; if (/MEDIOCREDITO CENTRALE/.test(u)) return 'Mediocredito Centrale (Fondo PMI)'; if (/VENETO CENTRALE/.test(u)) return 'Banca Veneto Centrale';
+  return crTitolo(nome.replace(/\s*\(cfr\.[^)]*\)/i, '').trim());
+}
+// Stato del rapporto come lo descrive la Banca d'Italia → stato di Fiammetta; il secondo valore è un avviso se il testo non è tra quelli noti
+function crStatoPdf(t) {
+  const u = t.toUpperCase().replace(/\s+/g, ' ');
+  if (/DIVERSI DA SCADUTI/.test(u)) return ['regolare', ''];
+  if (/90 GG E NON OLTRE 180/.test(u)) return ['sc_90_180', ''];
+  if (/(PI[UÙ]['’]? DI|OLTRE) 180/.test(u)) return ['sc_oltre_180', ''];
+  if (/INADEMPIENZ/.test(u)) return ['inad_prob', ''];
+  if (/SOFFERENZ/.test(u)) return ['sofferenza', ''];
+  if (/SCADUTI|SCONF/.test(u)) return ['sc_fino_90', 'controlla lo stato: «' + t + '»'];
+  return ['regolare', 'stato non riconosciuto: «' + t + '»'];
+}
+// Una pagina «rilevazione mensile»: rapporti per cassa, crediti scaduti della sezione informativa, garanti
+function crPdfDati(its) {
+  const MONEY = ['acc', 'op', 'ut', 'sm', 'gar'], av = [], out = { righe: [], gar: [], sca: [], av };
+  const mk = its.filter(i => i.s === 'Intermediario:').map(m => ({ x: m.x, nome: its.filter(i => i !== m && crVic(i.x, m.x, 2)).sort((a, b) => a.y - b.y).map(i => i.s).join(' ') })).sort((a, b) => a.x - b.x);
+  const banca = x => { let b = null; mk.forEach(m => { if (m.x <= x + 2) b = m; }); return b ? crBancaCR(b.nome) : ''; };
+  const sez = its.filter(i => i.s === 'Sezione informativa' || i.s === 'INFORMAZIONI SUI GARANTI').map(i => i.x);
+  const hs = its.filter(i => i.s === 'Utilizzato').sort((a, b) => a.x - b.x), limiti = [...mk.map(m => m.x), ...sez, ...hs.map(h => h.x)];
+  hs.forEach(h => {
+    const hx = h.x, fine = Math.min(Infinity, ...limiti.filter(b => b > hx + 9)), lab = its.filter(i => crVic(i.x, hx, 9)), cols = [];
+    lab.forEach(i => {
+      let k = null;
+      if (i.s === 'Accordato') k = lab.some(o => o.s === 'Operativo' && crVic(o.y, i.y, 3)) ? 'op' : 'acc';
+      else if (i.s === 'Utilizzato') k = 'ut'; else if (i.s === 'Saldo Medio') k = 'sm'; else if (i.s === 'Importo' || i.s === 'Garantito') k = 'gar';
+      else if (i.s === 'Categoria') k = 'cat'; else if (i.s === 'Stato Rapporto') k = 'sta'; else if (/^(Import|Export|Import Export)$/.test(i.s)) k = 'ie';
+      else if (/^(Localizzazione|Divisa|Tipo Attività|Tipo|Garanzia|Ruolo|Affidato|Durata|Residua|Originaria)$/.test(i.s)) k = 'altro';
+      if (k) cols.push({ k, y: i.y });
+    });
+    if (!cols.some(c => c.k === 'acc') || !cols.some(c => c.k === 'op')) { av.push('una tabella del PDF non è stata riconosciuta'); return; }
+    const col = i => cols.reduce((b, c) => Math.abs(c.y - i.y) < Math.abs(b.y - i.y) ? c : b).k;
+    const dentro = its.filter(i => i.x > hx + 9 && i.x < fine), num = dentro.filter(i => crNUM.test(i.s) && MONEY.includes(col(i))), anc = [];
+    num.forEach(i => { let a = anc.find(a => crVic(a.x, i.x, 3)); if (!a) anc.push(a = { x: i.x }); a[col(i)] = crV(i.s); });
+    anc.sort((a, b) => a.x - b.x);
+    const testo = (a, k) => dentro.filter(i => !num.includes(i) && col(i) === k && anc.reduce((b, c) => Math.abs(c.x - i.x) < Math.abs(b.x - i.x) ? c : b) === a).sort((p, q) => p.x - q.x || p.y - q.y).map(i => i.s).join(' ');
+    anc.forEach(a => {
+      const bn = banca(a.x);
+      if (a.acc == null || a.op == null || a.ut == null) { av.push(bn + ': una riga del PDF non ha accordato o utilizzato, controlla a mano'); return; }
+      const cat = testo(a, 'cat'), ie = testo(a, 'ie'), [stato, nota] = crStatoPdf(testo(a, 'sta'));
+      const categoria = /AUTOLIQUIDANTI/.test(cat) ? 'autoliquidante' : /SCADENZA/.test(cat) ? 'scadenza' : /REVOCA/.test(cat) ? 'revoca' : null;
+      if (!categoria) { av.push(bn + ': categoria non riconosciuta («' + cat + '»), riga saltata'); return; }
+      if (nota) av.push(bn + ' (' + CR_CAT[categoria] + ', accordato ' + eur(a.acc) + '): ' + nota);
+      out.righe.push({ banca: bn, categoria, tipo: /OPERAZIONI DIVERSE/.test(ie) ? 'altro' : /EXPORT/.test(ie) ? 'export' : 'altro', stato_rapporto: stato, accordato: a.acc, accordato_operativo: a.op, utilizzato: a.ut, saldo_medio: categoria === 'revoca' && a.sm != null ? a.sm : null, importo_garantito: a.gar == null ? 0 : a.gar });
+    });
+  });
+  its.filter(i => /^CREDITI (PAGATI|IMPAGATI)$/.test(i.s)).forEach(s => {
+    const imp = its.find(i => crNUM.test(i.s) && crVic(i.x, s.x, 3) && i.y > 700), cat = its.find(i => crVic(i.x, s.x, 3) && /^RISCHI .*CREDITI SCADUTI/.test(i.s)), deb = its.find(i => crVic(i.x, s.x, 3) && /^Debitore/i.test(i.s));
+    if (!imp) return;
+    const c0 = cat ? cat.s.split(' - ')[0].toLowerCase() : '';
+    out.sca.push({ banca: banca(s.x), importo: crV(imp.s), stato: /IMPAGATI/.test(s.s) ? 'impagato' : 'pagato', nota: [c0 && c0.charAt(0).toUpperCase() + c0.slice(1), deb && deb.s.replace(/^Debitore residente nel /i, 'debitore ')].filter(Boolean).join(', ') });
+  });
+  its.filter(i => i.s === 'INFORMAZIONI SUI GARANTI').forEach(g => {
+    const fine = Math.min(Infinity, ...limiti.filter(b => b > g.x + 9)), area = its.filter(i => i.x > g.x + 9 && i.x < fine);
+    const hv = area.find(i => i.s === 'Valore Garanzia'), hg = area.find(i => i.s === 'Importo Garantito'); if (!hv || !hg) return;
+    const anc = [];
+    area.filter(i => crNUM.test(i.s) && i.y > 600).forEach(i => { let a = anc.find(a => crVic(a.x, i.x, 3)); if (!a) anc.push(a = { x: i.x }); if (Math.abs(i.y - hv.y) < Math.abs(i.y - hg.y)) a.valore = crV(i.s); else a.garantito = crV(i.s); });
+    anc.sort((a, b) => a.x - b.x);
+    anc.forEach(a => {
+      const nome = area.filter(i => i.y < 340 && crVic(i.x, a.x, 6) && !/^(\(?codice censito|pagina \d)/i.test(i.s)).sort((p, q) => p.x - q.x || p.y - q.y).map(i => i.s).join(' ').replace(/\s*\(codice censito.*$/i, '').replace(/\s*pagina \d+ di \d+.*$/i, '');
+      const pulito = nome.replace(/^Cointestazione formata da\s*/i, ''), coint = pulito !== nome;
+      out.gar.push({ banca: banca(g.x), garanti: pulito.split(/\s*,\s*/).map(crTitolo).join(', ') + (coint ? ' (cointestazione)' : ''), valore: a.valore == null ? null : a.valore, importo_garantito: a.garantito == null ? null : a.garantito });
+    });
+  });
+  return out;
+}
+// Pagina «richieste di informazione»: il nome dell'intermediario è stampato sopra la sua tabella
+function crPdfRichieste(its) {
+  const nomi = its.filter(i => i.y <= 30 && i.x > 100 && /[A-Z]{4}/.test(i.s)).sort((a, b) => a.x - b.x);
+  return its.filter(i => /^\d{2}\/\d{2}\/\d{4}$/.test(i.s) && i.y >= 45 && i.y <= 70).sort((a, b) => a.x - b.x).map(d => {
+    const nome = nomi.filter(n => n.x < d.x).pop(), riga = its.filter(i => crVic(i.x, d.x, 12)), [g, m, a] = d.s.split('/');
+    const tipo = riga.filter(i => i.y >= 290 && i.y <= 340).map(i => i.s).join(' '), desc = riga.filter(i => i.y >= 480 && i.y <= 610).sort((p, q) => p.x - q.x).map(i => i.s).join(' ');
+    return { data: a + '-' + m + '-' + g, intermediario: nome ? crBancaCR(nome.s) : '', causale: [tipo, desc].filter(Boolean).join(' · ').toLowerCase() };
+  }).sort((p, q) => (p.data + p.intermediario).localeCompare(q.data + q.intermediario));
+}
+async function crLeggiPdfDati(percorso, ms) {
+  const pag = await crPdfPagine(percorso), R = { righe: [], gar: [], sca: [], ric: [], avvisi: [], mesi: [] };
+  const meseDi = its => { const t = its.find(i => /^[a-zà-ù]+ \d{4}$/i.test(i.s) && CR_MESI_IT.includes(i.s.split(' ')[0].toLowerCase())); return t ? t.s.split(' ')[1] + '-' + String(CR_MESI_IT.indexOf(t.s.split(' ')[0].toLowerCase()) + 1).padStart(2, '0') : null; };
+  pag.forEach(p => {
+    if (p.tipo === 'dati') {
+      const m = meseDi(p.its); if (m && !R.mesi.includes(m)) R.mesi.push(m); if (m !== ms.slice(0, 7)) return;
+      const d = crPdfDati(p.its); R.righe.push(...d.righe); R.gar.push(...d.gar); R.sca.push(...d.sca); R.avvisi.push(...d.av);
+    } else if (p.tipo === 'ric') R.ric.push(...crPdfRichieste(p.its));
+  });
+  return R;
+}
+// Descrizione e tipo dei rapporti: il PDF non li dice, si riprendono dal mese precedente (stessa banca e categoria, prima lo stesso stato, poi lo stesso tipo, poi l'accordato più vicino)
+function crAbbina(righe, prec) {
+  const cand = [], usate = new Set(), fatte = new Set();
+  righe.forEach((r, i) => prec.forEach((p, j) => { if (bancaCR(p.banca) === r.banca && p.categoria === r.categoria) cand.push({ i, j, s: (p.stato_rapporto === r.stato_rapporto ? 0 : 1e9) + (p.tipo === r.tipo ? 0 : 1e6) + Math.abs(Number(p.accordato) - r.accordato) }); }));
+  cand.sort((a, b) => a.s - b.s);
+  cand.forEach(c => { if (fatte.has(c.i) || usate.has(c.j)) return; fatte.add(c.i); usate.add(c.j); righe[c.i].descrizione = prec[c.j].descrizione; righe[c.i].tipo = prec[c.j].tipo; });
+  const nuovi = righe.filter((r, i) => !fatte.has(i));
+  nuovi.forEach(r => { r.descrizione = r.categoria === 'revoca' ? 'Fido di cassa' : r.categoria === 'scadenza' ? 'Finanziamento' : r.tipo === 'export' ? 'Anticipi export' : 'Anticipi Italia'; });
+  return { nuovi, persi: prec.filter((p, j) => !usate.has(j)) };
+}
+// I garanti nel PDF sono scritti «COGNOME NOME»: se sono le stesse persone del mese precedente si tiene la scrittura già usata in Fiammetta («Nome Cognome»), con il tipo di garanzia indicato dal PDF
+function crAbbinaGar(gar, prec) {
+  const senza = t => String(t || '').replace(/\s*\([^)]*\)\s*/g, ' ').trim(), chiave = t => senza(t).toLowerCase().split(/[\s,]+/).filter(Boolean).sort().join(' ');
+  gar.forEach(g => { const p = prec.find(p => bancaCR(p.banca) === g.banca && chiave(p.garanti) === chiave(g.garanti)); if (p) g.garanti = senza(p.garanti) + (/\(cointestazione\)\s*$/.test(g.garanti) ? ' (cointestazione)' : ''); });
+}
+
 function modalCR(M) {
   const ms = M.mese, D = DOC(), P = crPrecompila(ms), E = P.esist;
   const scad = M.id ? D.scad.find(s => s.id === M.id) : D.scad.find(s => s.tipo_id === 'cr-bankit' && s.periodo === ms.slice(0, 7));
   const th = (t, c) => `<th class="${c || ''}">${t}</th>`;
   return `<h2>Centrale Rischi · ${meseLabel(ms)}</h2>
-  <p class="small muted" style="margin-top:0">${scad && scad.file_percorso ? `PDF caricato: <b>${esc(scad.file_nome || 'file')}</b> <button type="button" class="btn sm ghost" onclick="UI.docApri('${scad.id}')">Apri PDF</button><br>` : ''}Copia dal prospetto i dati del mese. ${E ? (E.completo ? 'Dati già inseriti: stai modificando.' : 'Bozza salvata: completa i dati e salva.') : P.da ? `Il modulo è compilato con le righe di ${meseLabel(P.da)}: aggiorna <b>utilizzato</b>, <b>stato</b> e <b>saldo medio</b>, e correggi ciò che è cambiato.` : 'Aggiungi i rapporti uno per uno.'}</p>
+  <p class="small muted" style="margin-top:0">${scad && scad.file_percorso ? `PDF caricato: <b>${esc(scad.file_nome || 'file')}</b> <button type="button" class="btn sm ghost" onclick="UI.docApri('${scad.id}')">Apri PDF</button><br>` : ''}Copia dal prospetto i dati del mese. ${E ? (E.completo ? 'Dati già inseriti: stai modificando.' : 'Bozza salvata: completa i dati e salva.') : (scad && scad.file_percorso) ? 'Il modulo si compila da solo leggendo il PDF caricato: controlla i dati e salva. Se qualcosa non torna, correggi a mano.' : P.da ? `Il modulo è compilato con le righe di ${meseLabel(P.da)}: aggiorna <b>utilizzato</b>, <b>stato</b> e <b>saldo medio</b>, e correggi ciò che è cambiato.` : 'Aggiungi i rapporti uno per uno.'}</p>
   <div class="memo" style="margin-bottom:10px"><b>Promemoria interno.</b> Non cambia saldi, liquidità, PFN né scadenziario. Lo sconfino lo calcola Fiammetta: utilizzato − accordato operativo, se positivo.</div>
-  <form id="fcr" data-mese="${ms}" data-scad="${scad ? scad.id : ''}" onsubmit="event.preventDefault();UI.crSalva(this,true)">
+  ${scad && scad.file_percorso ? `<div class="row" style="margin-bottom:6px"><button type="button" class="btn sm" onclick="UI.crLeggiPdf()" title="Rilegge il PDF caricato e ricompila le tabelle">Compila dal PDF</button></div><div id="cr-pdf-msg" class="small" style="margin-bottom:10px"></div>` : ''}
+  <form id="fcr" data-mese="${ms}" data-scad="${scad ? scad.id : ''}" data-pdf="${scad && scad.file_percorso ? esc(scad.file_percorso) : ''}" data-auto="${scad && scad.file_percorso && !E ? 1 : 0}" onsubmit="event.preventDefault();UI.crSalva(this,true)">
   <datalist id="dl-cr-banche">${docBanche().map(b => `<option value="${esc(b)}"></option>`).join('')}</datalist>
   <h3 style="margin:6px 0">Rapporti</h3>
   <div class="scroll"><table class="cr-t cr-w"><thead><tr>${th('Banca')}${th('Rapporto')}${th('Categoria')}${th('Tipo')}${th('Stato del rapporto')}${th('Accordato', 'num')}${th('Accordato operativo', 'num')}${th('Utilizzato', 'num')}${th('Saldo medio', 'num')}${th('Importo garantito', 'num')}${th('Sconfino', 'num')}<th></th></tr></thead><tbody id="cr-righe">${P.righe.map(crRigaH).join('')}</tbody></table></div>
@@ -3002,6 +3138,25 @@ Object.assign(UI, {
     t.insertAdjacentHTML('beforeend', m[1](base)); const r = t.lastElementChild; const i = r && r.querySelector('input'); if (i) i.focus(); UI.crCalc();
   },
   crDel(b) { const tr = b.closest('tr'); if (tr) tr.remove(); UI.crCalc(); },
+  crAuto() { const f = document.getElementById('fcr'); if (f && f.dataset.auto === '1' && S.modal && !S.modal._pdf) { S.modal._pdf = true; UI.crLeggiPdf(); } },
+  async crLeggiPdf() {
+    const f = document.getElementById('fcr'), msg = document.getElementById('cr-pdf-msg'); if (!f || !f.dataset.pdf) return;
+    const set = t => { if (msg) msg.innerHTML = t; }, ms = f.dataset.mese; set('Leggo il PDF della Centrale Rischi…');
+    try {
+      const R = await crLeggiPdfDati(f.dataset.pdf, ms); if (document.getElementById('fcr') !== f) return;
+      if (!R.righe.length) { set(`Nel PDF non trovo i rapporti di ${meseLabel(ms)}${R.mesi.length ? ' (contiene: ' + R.mesi.map(m => meseLabel(m + '-01')).join(', ') + ')' : ''}. Compila a mano.`); return; }
+      const D = DOC(), ex = L => L.filter(x => d10(x.mese) === ms), mesi = D.cr.map(m => d10(m.mese)).sort(), da = mesi.filter(m => m < ms).pop() || mesi.find(m => m > ms) || null;
+      // descrizione e tipo si riprendono dai dati già salvati di questo mese, se ci sono, altrimenti dal mese vicino
+      const rif = ex(D.righe).length ? ms : da, dal = L => rif ? L.filter(x => d10(x.mese) === rif) : [], dove = rif === ms ? 'nei dati già salvati' : 'a ' + meseLabel(rif);
+      const ab = crAbbina(R.righe, dal(D.righe)); crAbbinaGar(R.gar, dal(D.gar));
+      const put = (id, arr, h, esist) => { document.getElementById(id).innerHTML = arr.map((x, i) => h({ ...x, id: esist[i] ? esist[i].id : '' })).join(''); };
+      put('cr-righe', R.righe, crRigaH, ex(D.righe)); put('cr-gar', R.gar, crGarH, ex(D.gar)); put('cr-sca', R.sca, crScaH, ex(D.sca)); put('cr-ric', R.ric, crRicH, ex(D.ric)); UI.crCalc();
+      const av = [...R.righe.filter(r => r.stato_rapporto !== 'regolare').map(r => `${r.banca} · ${r.descrizione} (accordato ${eur(r.accordato)}): ${CR_STATO_BREVE[r.stato_rapporto]}`), ...R.avvisi,
+        ...R.sca.filter(s => s.stato === 'impagato').map(s => `${s.banca}: credito scaduto impagato di ${eur(s.importo)}`),
+        ...(rif ? ab.nuovi.map(r => `${r.banca} · ${r.descrizione} (accordato ${eur(r.accordato)}): non c'era ${dove}, controlla descrizione e tipo`).concat(ab.persi.map(p => `${p.banca} · ${p.descrizione}: c'era ${dove}, nel PDF non c'è più`)) : [])];
+      set(`<b>Letti dal PDF:</b> ${R.righe.length} rapporti, ${R.gar.length} garanzie, ${R.sca.length} crediti scaduti, ${R.ric.length} richieste. Controlla le righe e poi salva.` + (av.length ? `<ul style="margin:4px 0 0 18px">${av.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''));
+    } catch (e) { console.error(e); set('Non sono riuscito a leggere il PDF (' + esc(e.message || e) + '). Compila a mano.'); }
+  },
   crCalc() {
     const f = document.getElementById('fcr'), el = document.getElementById('cr-tot'); if (!f || !el) return;
     let acc = 0, ut = 0, sc = 0, n = 0;
